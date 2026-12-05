@@ -2,7 +2,9 @@ import 'dart:ui' show PathMetric;
 import 'package:flutter/material.dart';
 import '../../core/data/game_state_repository.dart';
 import '../../core/data/mock_data.dart';
+import '../../core/models/device_location_result.dart';
 import '../../core/models/player_profile.dart';
+import '../../core/models/realm_weather.dart';
 import '../../core/models/stage_node.dart';
 import '../../core/navigation/app_routes.dart';
 import '../../core/theme/app_colors.dart';
@@ -140,18 +142,57 @@ class AdventureMapScreen extends StatelessWidget {
                       ],
                     ),
 
-                    // Floating Active Stage Sheet
+                    // Bottom Weather/GPS Pill + Floating Active Stage Sheet
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 12.0),
-                      child: StageSheet(
-                        stage: selectedStage,
-                        onStartQuest: () {
-                          repository.acceptQuest(selectedStage.linkedQuestId);
-                          AppRoutes.openQuestPortal(
-                            context,
-                            questId: selectedStage.linkedQuestId,
-                          );
-                        },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _MapTelemetryPill(
+                            weather: repository.realmWeather,
+                            isLoadingWeather: repository.isLoadingWeather,
+                            weatherError: repository.weatherError,
+                            isFetchingLocation: repository.isFetchingLocation,
+                            locationResult: repository.lastLocationResult,
+                            onSyncTap: () async {
+                              final DeviceLocationResult result =
+                                  await repository.captureGpsReading(
+                                refreshWeatherWithGps: true,
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    result.isSuccess
+                                        ? 'Compass & weather synced at ${result.formattedCoordinates}.'
+                                        : result.message,
+                                  ),
+                                  action: result.needsSettingsAction
+                                      ? SnackBarAction(
+                                          label: 'Settings',
+                                          textColor: AppColors.mintAccent,
+                                          onPressed: () =>
+                                              repository.openLocationSettings(),
+                                        )
+                                      : null,
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          StageSheet(
+                            stage: selectedStage,
+                            onStartQuest: () {
+                              repository
+                                  .acceptQuest(selectedStage.linkedQuestId);
+                              AppRoutes.openQuestPortal(
+                                context,
+                                questId: selectedStage.linkedQuestId,
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -685,4 +726,91 @@ class _WindingTrailPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _WindingTrailPainter oldDelegate) =>
       oldDelegate.stages != stages;
+}
+
+class _MapTelemetryPill extends StatelessWidget {
+  const _MapTelemetryPill({
+    required this.weather,
+    required this.isLoadingWeather,
+    required this.weatherError,
+    required this.isFetchingLocation,
+    required this.locationResult,
+    required this.onSyncTap,
+  });
+
+  final RealmWeather? weather;
+  final bool isLoadingWeather;
+  final String? weatherError;
+  final bool isFetchingLocation;
+  final DeviceLocationResult? locationResult;
+  final VoidCallback onSyncTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool gpsReady = locationResult?.isSuccess ?? false;
+    final String summaryText;
+    if (isFetchingLocation || (isLoadingWeather && weather == null)) {
+      summaryText = 'Attuning realm compass & weather...';
+    } else if (weather != null) {
+      summaryText =
+          '${weather!.conditionTitle} ${weather!.formattedTemperature} • ${gpsReady ? "GPS ${locationResult!.formattedCoordinates}" : "Tap to sync GPS"}';
+    } else if (weatherError != null) {
+      summaryText = 'Oracle offline • Tap to retry GPS/Weather';
+    } else {
+      summaryText = 'Tap to sync live GPS & realm weather';
+    }
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: InkWell(
+        onTap: (isFetchingLocation || isLoadingWeather) ? null : onSyncTap,
+        borderRadius: AppDecorations.borderRadiusPill,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceLowest.withValues(alpha: 0.78),
+            borderRadius: AppDecorations.borderRadiusPill,
+            border: Border.all(
+              color: gpsReady
+                  ? AppColors.mintAccent.withValues(alpha: 0.45)
+                  : AppColors.outlineVariant.withValues(alpha: 0.45),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (isFetchingLocation || (isLoadingWeather && weather == null))
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.6,
+                    color: AppColors.mintAccent,
+                  ),
+                )
+              else
+                Icon(
+                  weather?.icon ?? Icons.my_location_rounded,
+                  size: 13,
+                  color: weatherError != null && weather == null
+                      ? AppColors.errorSoft
+                      : AppColors.mintAccent,
+                ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  summaryText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.labelSm.copyWith(
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
