@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/achievement_badge.dart';
+import '../models/chronicle_entry.dart';
 import '../models/equipment_item.dart';
 import '../models/field_objective.dart';
 import '../models/player_profile.dart';
@@ -203,6 +204,8 @@ abstract final class MockData {
       icon: Icons.auto_stories_rounded,
       isAccepted: true,
       isGpsSynchronized: true,
+      targetLatitude: 47.6145,
+      targetLongitude: -122.3382,
       objectives: <FieldObjective>[
         FieldObjective(
           id: 'obj_ws_1',
@@ -283,6 +286,8 @@ abstract final class MockData {
       bonusReward: 'Reward: Star Shard',
       icon: Icons.auto_awesome_rounded,
       isFeatured: true,
+      targetLatitude: 47.6248,
+      targetLongitude: -122.3520,
       objectives: <FieldObjective>[
         FieldObjective(
           id: 'obj_sc_1',
@@ -354,6 +359,8 @@ abstract final class MockData {
       xpReward: 180,
       bonusReward: 'Badge: Lotus',
       icon: Icons.self_improvement_rounded,
+      targetLatitude: 47.6098,
+      targetLongitude: -122.3264,
       objectives: <FieldObjective>[
         FieldObjective(
           id: 'obj_sw_1',
@@ -418,6 +425,8 @@ abstract final class MockData {
       xpReward: 260,
       bonusReward: 'Elixir ×2',
       icon: Icons.spa_rounded,
+      targetLatitude: 47.5952,
+      targetLongitude: -122.3185,
       objectives: <FieldObjective>[
         FieldObjective(
           id: 'obj_hs_1',
@@ -482,6 +491,8 @@ abstract final class MockData {
       xpReward: 140,
       bonusReward: 'Rune Echo',
       icon: Icons.visibility_rounded,
+      targetLatitude: 47.6180,
+      targetLongitude: -122.3110,
       objectives: <FieldObjective>[
         FieldObjective(
           id: 'obj_eg_1',
@@ -637,4 +648,32 @@ abstract final class MockData {
       lootLabel: 'Astral Crown',
     ),
   ];
+
+  // ─── Hero's Chronicle Field Journal Seed Entries ────────────────────────────
+  static List<ChronicleEntry> get initialChronicleEntries => <ChronicleEntry>[
+        ChronicleEntry(
+          id: 'chronicle_sunken_gateway',
+          title: 'Lantern Resonance at Sunken Gateway',
+          notes:
+              'Unsealed the moss-covered outer archway after aligning the brass rune compass with the twilight stream.',
+          createdAt: DateTime(2025, 3, 14, 19, 40),
+          updatedAt: DateTime(2025, 3, 14, 19, 40),
+          questId: 'quest_starlight_core',
+          questTitle: 'Awakening of the Starlight Core',
+          moodTag: 'Victory',
+          latitude: 47.6062,
+          longitude: -122.3321,
+        ),
+        ChronicleEntry(
+          id: 'chronicle_lichen_hollow',
+          title: 'Moon-Fern Specimens Catalogued',
+          notes:
+              'Collected two silver-tipped dew fern fronds along Lichen Ford. The mist thickened rapidly after dusk.',
+          createdAt: DateTime(2025, 3, 12, 17, 15),
+          updatedAt: DateTime(2025, 3, 12, 17, 15),
+          questId: 'quest_herbalist_solitude',
+          questTitle: "Herbalist's Solitude",
+          moodTag: 'Lore',
+        ),
+      ];
 }

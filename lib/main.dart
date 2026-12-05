@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/data/game_state_repository.dart';
@@ -44,6 +45,7 @@ class _SideQuestAppState extends State<SideQuestApp> {
   void initState() {
     super.initState();
     _repository = GameStateRepository();
+    unawaited(_repository.initialize());
   }
 
   @override
@@ -149,6 +151,32 @@ class SideQuestShell extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (BuildContext context, Widget? _) {
+        if (!repository.isInitialized) {
+          return const Scaffold(
+            backgroundColor: AppColors.background,
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.6,
+                      color: AppColors.mintAccent,
+                    ),
+                  ),
+                  SizedBox(height: 14),
+                  Text(
+                    'Awakening Mystic Grove...',
+                    style: AppTypography.label,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
         final int currentIndex =
             repository.selectedTabNotifier.value.clamp(0, 3);
 

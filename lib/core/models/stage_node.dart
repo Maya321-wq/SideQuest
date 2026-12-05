@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'json_parsing.dart';
 
 /// Progression states for waypoints along the Adventure Map S-curve trail.
 enum StageStatus {
@@ -83,6 +84,98 @@ class StageNode {
       livesLabel: livesLabel ?? this.livesLabel,
       lootLabel: lootLabel ?? this.lootLabel,
       isBossStage: isBossStage ?? this.isBossStage,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'stageNumber': stageNumber,
+      'title': title,
+      'description': description,
+      'status': status.name,
+      'xpReward': xpReward,
+      'linkedQuestId': linkedQuestId,
+      'normalizedX': normalizedX,
+      'normalizedY': normalizedY,
+      'shortTag': shortTag,
+      'statusBannerText': statusBannerText,
+      'estimatedTimeLabel': estimatedTimeLabel,
+      'livesLabel': livesLabel,
+      'lootLabel': lootLabel,
+      'isBossStage': isBossStage,
+    };
+  }
+
+  factory StageNode.fromJson(Map<String, dynamic> json) {
+    final Object? rawStageNum = json['stageNumber'];
+    final int safeStageNum = (rawStageNum is num &&
+            rawStageNum.isFinite &&
+            rawStageNum.toInt() >= 1 &&
+            rawStageNum.toInt() <= 999)
+        ? rawStageNum.toInt()
+        : JsonParsing.safeInt(rawStageNum, 15, min: 1, max: 999);
+
+    return StageNode(
+      stageNumber: safeStageNum,
+      title: JsonParsing.safeString(
+        json['title'],
+        'Stage $safeStageNum Waypoint',
+        allowEmpty: false,
+      ),
+      description: JsonParsing.safeString(json['description'], ''),
+      status: JsonParsing.safeEnum<StageStatus>(
+        json['status'],
+        StageStatus.values,
+        StageStatus.locked,
+      ),
+      xpReward: JsonParsing.safeInt(
+        json['xpReward'],
+        150,
+        min: 0,
+        max: 100000,
+      ),
+      linkedQuestId: JsonParsing.safeString(
+        json['linkedQuestId'],
+        'quest_whispering_shrine',
+        allowEmpty: false,
+      ),
+      normalizedX: JsonParsing.safeDouble(
+        json['normalizedX'],
+        0.5,
+        min: 0.0,
+        max: 1.0,
+      ),
+      normalizedY: JsonParsing.safeDouble(
+        json['normalizedY'],
+        0.5,
+        min: 0.0,
+        max: 1.0,
+      ),
+      shortTag: JsonParsing.safeNullableString(
+        json['shortTag'],
+        emptyAsNull: true,
+      ),
+      statusBannerText: JsonParsing.safeString(
+        json['statusBannerText'],
+        'STAGE WAYPOINT',
+        allowEmpty: false,
+      ),
+      estimatedTimeLabel: JsonParsing.safeString(
+        json['estimatedTimeLabel'],
+        'Est. 3 min',
+        allowEmpty: false,
+      ),
+      livesLabel: JsonParsing.safeString(
+        json['livesLabel'],
+        '3 Lives',
+        allowEmpty: false,
+      ),
+      lootLabel: JsonParsing.safeString(
+        json['lootLabel'],
+        'Legendary Relic',
+        allowEmpty: false,
+      ),
+      isBossStage: JsonParsing.safeBool(json['isBossStage'], false),
     );
   }
 }
