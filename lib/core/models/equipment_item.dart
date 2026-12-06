@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../theme/app_icons.dart';
+import 'json_parsing.dart';
 
 /// Rarity tiers for equipped artifacts on the Hero's Journey screen.
 enum ItemTier {
@@ -63,6 +65,50 @@ class EquipmentItem {
       imageAssetPath: imageAssetPath ?? this.imageAssetPath,
       isEquipped: isEquipped ?? this.isEquipped,
       hasIndicatorDot: hasIndicatorDot ?? this.hasIndicatorDot,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'fullTitle': fullTitle,
+      'tier': tier.name,
+      'description': description,
+      'statBoostLabel': statBoostLabel,
+      'iconKey': AppIcons.keyFor(icon),
+      'imageAssetPath': imageAssetPath,
+      'isEquipped': isEquipped,
+      'hasIndicatorDot': hasIndicatorDot,
+    };
+  }
+
+  factory EquipmentItem.fromJson(Map<String, dynamic> json) {
+    return EquipmentItem(
+      id: JsonParsing.safeString(json['id'], 'eq_item', allowEmpty: false),
+      name: JsonParsing.safeString(json['name'], 'Artifact', allowEmpty: false),
+      fullTitle: JsonParsing.safeString(
+        json['fullTitle'],
+        'Mystic Artifact',
+        allowEmpty: false,
+      ),
+      tier: JsonParsing.safeEnum<ItemTier>(
+        json['tier'],
+        ItemTier.values,
+        ItemTier.uncommon,
+      ),
+      description: JsonParsing.safeString(json['description'], ''),
+      statBoostLabel: JsonParsing.safeString(json['statBoostLabel'], ''),
+      icon: AppIcons.fromKey(
+        JsonParsing.safeNullableString(json['iconKey']),
+        fallback: Icons.shield_moon_rounded,
+      ),
+      imageAssetPath: JsonParsing.safeNullableString(
+        json['imageAssetPath'],
+        emptyAsNull: true,
+      ),
+      isEquipped: JsonParsing.safeBool(json['isEquipped'], true),
+      hasIndicatorDot: JsonParsing.safeBool(json['hasIndicatorDot'], false),
     );
   }
 }

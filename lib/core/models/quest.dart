@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import '../theme/app_icons.dart';
 import 'field_objective.dart';
+import 'json_parsing.dart';
 import 'required_artifact.dart';
 
 /// Filterable quest realm/category chips on the Quest Discovery screen.
@@ -82,6 +84,9 @@ class Quest {
     this.isCompleted = false,
     this.isSaved = false,
     this.isGpsSynchronized = true,
+    this.isCustom = false,
+    this.targetLatitude,
+    this.targetLongitude,
   });
 
   final String id;
@@ -119,6 +124,19 @@ class Quest {
   final bool isCompleted;
   final bool isSaved;
   final bool isGpsSynchronized;
+  final bool isCustom;
+  final double? targetLatitude;
+  final double? targetLongitude;
+
+  bool get hasTargetCoordinates =>
+      targetLatitude != null &&
+      targetLongitude != null &&
+      targetLatitude!.isFinite &&
+      targetLongitude!.isFinite &&
+      targetLatitude! >= -90.0 &&
+      targetLatitude! <= 90.0 &&
+      targetLongitude! >= -180.0 &&
+      targetLongitude! <= 180.0;
 
   int get completedObjectivesCount =>
       objectives.where((FieldObjective o) => o.isCompleted).length;
@@ -166,6 +184,9 @@ class Quest {
     bool? isCompleted,
     bool? isSaved,
     bool? isGpsSynchronized,
+    bool? isCustom,
+    double? targetLatitude,
+    double? targetLongitude,
   }) {
     return Quest(
       id: id ?? this.id,
@@ -199,6 +220,199 @@ class Quest {
       isCompleted: isCompleted ?? this.isCompleted,
       isSaved: isSaved ?? this.isSaved,
       isGpsSynchronized: isGpsSynchronized ?? this.isGpsSynchronized,
+      isCustom: isCustom ?? this.isCustom,
+      targetLatitude: targetLatitude ?? this.targetLatitude,
+      targetLongitude: targetLongitude ?? this.targetLongitude,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'title': title,
+      'description': description,
+      'briefing': briefing,
+      'category': category.name,
+      'disciplineTag': disciplineTag,
+      'difficulty': difficulty.name,
+      'durationMinutes': durationMinutes,
+      'distanceLabel': distanceLabel,
+      'locationName': locationName,
+      'xpReward': xpReward,
+      'bonusReward': bonusReward,
+      'iconKey': AppIcons.keyFor(icon),
+      'objectives': objectives.map((FieldObjective o) => o.toJson()).toList(),
+      'requiredArtifacts': requiredArtifacts
+          .map((RequiredArtifact a) => a.toJson())
+          .toList(),
+      'locationOverline': locationOverline,
+      'bannerTitle': bannerTitle,
+      'nodeCode': nodeCode,
+      'scoutNoteCode': scoutNoteCode,
+      'optimalPeriod': optimalPeriod,
+      'durationSubtitle': durationSubtitle,
+      'difficultySubtitle': difficultySubtitle,
+      'disciplineSubtitle': disciplineSubtitle,
+      'tierLabel': tierLabel,
+      'secondaryTag': secondaryTag,
+      'bannerAssetPath': bannerAssetPath,
+      'isFeatured': isFeatured,
+      'isAccepted': isAccepted,
+      'isCompleted': isCompleted,
+      'isSaved': isSaved,
+      'isGpsSynchronized': isGpsSynchronized,
+      'isCustom': isCustom,
+      'targetLatitude': hasTargetCoordinates ? targetLatitude : null,
+      'targetLongitude': hasTargetCoordinates ? targetLongitude : null,
+    };
+  }
+
+  factory Quest.fromJson(Map<String, dynamic> json) {
+    final List<FieldObjective> parsedObjectives =
+        JsonParsing.parseCollection<FieldObjective>(
+              json['objectives'],
+              FieldObjective.fromJson,
+              collectionName: 'quest.objectives',
+            ) ??
+            const <FieldObjective>[];
+
+    final List<RequiredArtifact> parsedArtifacts =
+        JsonParsing.parseCollection<RequiredArtifact>(
+              json['requiredArtifacts'],
+              RequiredArtifact.fromJson,
+              collectionName: 'quest.requiredArtifacts',
+            ) ??
+            const <RequiredArtifact>[];
+
+    final ({double? latitude, double? longitude, bool hadInvalidCoordinate})
+        coords = JsonParsing.safeCoordinatePair(
+      json['targetLatitude'],
+      json['targetLongitude'],
+    );
+
+    return Quest(
+      id: JsonParsing.safeString(
+        json['id'],
+        'quest_custom',
+        allowEmpty: false,
+      ),
+      title: JsonParsing.safeString(
+        json['title'],
+        'Untitled Quest',
+        allowEmpty: false,
+      ),
+      description: JsonParsing.safeString(json['description'], ''),
+      briefing: JsonParsing.safeString(json['briefing'], ''),
+      category: JsonParsing.safeEnum<QuestCategory>(
+        json['category'],
+        QuestCategory.values,
+        QuestCategory.mysticGrove,
+      ),
+      disciplineTag: JsonParsing.safeString(
+        json['disciplineTag'],
+        'Exploration',
+        allowEmpty: false,
+      ),
+      difficulty: JsonParsing.safeEnum<QuestDifficulty>(
+        json['difficulty'],
+        QuestDifficulty.values,
+        QuestDifficulty.moderate,
+      ),
+      durationMinutes: JsonParsing.safeInt(
+        json['durationMinutes'],
+        20,
+        min: 1,
+        max: 1440,
+      ),
+      distanceLabel: JsonParsing.safeString(
+        json['distanceLabel'],
+        '0.4 leagues',
+        allowEmpty: false,
+      ),
+      locationName: JsonParsing.safeString(
+        json['locationName'],
+        'Mist Lands',
+        allowEmpty: false,
+      ),
+      xpReward: JsonParsing.safeInt(
+        json['xpReward'],
+        150,
+        min: 0,
+        max: 100000,
+      ),
+      bonusReward: JsonParsing.safeString(
+        json['bonusReward'],
+        'Scout Seal',
+        allowEmpty: false,
+      ),
+      icon: AppIcons.fromKey(
+        JsonParsing.safeNullableString(json['iconKey']),
+        fallback: Icons.auto_stories_rounded,
+      ),
+      objectives: parsedObjectives,
+      requiredArtifacts: parsedArtifacts,
+      locationOverline: JsonParsing.safeString(
+        json['locationOverline'],
+        'SANCTUARY RUINS',
+        allowEmpty: false,
+      ),
+      bannerTitle: JsonParsing.safeString(
+        json['bannerTitle'],
+        'The Whispering Shrine',
+        allowEmpty: false,
+      ),
+      nodeCode: JsonParsing.safeString(
+        json['nodeCode'],
+        'Custom Discovery Node',
+        allowEmpty: false,
+      ),
+      scoutNoteCode: JsonParsing.safeString(
+        json['scoutNoteCode'],
+        'Scout Note #99',
+        allowEmpty: false,
+      ),
+      optimalPeriod: JsonParsing.safeString(
+        json['optimalPeriod'],
+        'Optimal completion period: Dusk to Midnight',
+        allowEmpty: false,
+      ),
+      durationSubtitle: JsonParsing.safeString(
+        json['durationSubtitle'],
+        'Outdoor Pacing',
+        allowEmpty: false,
+      ),
+      difficultySubtitle: JsonParsing.safeString(
+        json['difficultySubtitle'],
+        'Steady Focus',
+        allowEmpty: false,
+      ),
+      disciplineSubtitle: JsonParsing.safeString(
+        json['disciplineSubtitle'],
+        'Arcane Attunement',
+        allowEmpty: false,
+      ),
+      tierLabel: JsonParsing.safeString(
+        json['tierLabel'],
+        'Custom Tier',
+        allowEmpty: false,
+      ),
+      secondaryTag: JsonParsing.safeString(
+        json['secondaryTag'],
+        'Field Bounty',
+        allowEmpty: false,
+      ),
+      bannerAssetPath: JsonParsing.safeNullableString(
+        json['bannerAssetPath'],
+        emptyAsNull: true,
+      ),
+      isFeatured: JsonParsing.safeBool(json['isFeatured'], false),
+      isAccepted: JsonParsing.safeBool(json['isAccepted'], false),
+      isCompleted: JsonParsing.safeBool(json['isCompleted'], false),
+      isSaved: JsonParsing.safeBool(json['isSaved'], false),
+      isGpsSynchronized: JsonParsing.safeBool(json['isGpsSynchronized'], true),
+      isCustom: JsonParsing.safeBool(json['isCustom'], false),
+      targetLatitude: coords.latitude,
+      targetLongitude: coords.longitude,
     );
   }
 }

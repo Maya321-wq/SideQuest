@@ -11,7 +11,9 @@ import '../../core/widgets/app_chip.dart';
 import '../../core/widgets/glass_container.dart';
 import '../shared/metric_card.dart';
 import 'widgets/badge_tile.dart';
+import 'widgets/chronicle_sheet.dart';
 import 'widgets/hero_header.dart';
+import 'widgets/hero_profile_form_sheet.dart';
 
 /// Primary Tab 3: Hero's Journey Screen (`Image_6_61dfc242.png` / `Image_7_6effded9.html`).
 ///
@@ -249,6 +251,15 @@ class HeroJourneyScreen extends StatelessWidget {
                 // Top App Bar
                 _JourneyTopAppBar(
                   onBackTap: () => repository.setSelectedTab(0),
+                  onNotificationTap: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '${profile.unlockedBadgesCount}/${profile.totalBadgesCount} badges unlocked • ${repository.chronicleEntries.length} chronicle entries saved.',
+                        ),
+                      ),
+                    );
+                  },
                 ),
 
                 // Main Scrollable Content
@@ -256,8 +267,106 @@ class HeroJourneyScreen extends StatelessWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 28.0),
                     children: <Widget>[
+                      if (repository.storageError != null) ...<Widget>[
+                        GlassContainer(
+                          borderColor:
+                              AppColors.rubyDanger.withValues(alpha: 0.55),
+                          padding: const EdgeInsets.all(12.0),
+                          child: Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: AppColors.errorSoft,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  repository.storageError!,
+                                  style: AppTypography.caption.copyWith(
+                                    color: AppColors.errorSoft,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton(
+                                onPressed: () => repository.resetAllProgress(),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.mintAccent,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Recover'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (repository.recoveryWarnings.isNotEmpty) ...<Widget>[
+                        GlassContainer(
+                          borderColor:
+                              AppColors.amberAccent.withValues(alpha: 0.50),
+                          padding: const EdgeInsets.all(12.0),
+                          child: Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 18,
+                                color: AppColors.amberAccent,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  repository.recoveryWarnings.first,
+                                  style: AppTypography.caption.copyWith(
+                                    color: AppColors.amberAccent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton(
+                                onPressed: repository.dismissRecoveryWarnings,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.mintAccent,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Dismiss'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+
                       // 1. Hero Profile Header Card
-                      HeroHeader(profile: profile),
+                      HeroHeader(
+                        profile: profile,
+                        onEditTap: () async {
+                          final bool? saved = await HeroProfileFormSheet.show(
+                            context,
+                            repository: repository,
+                          );
+                          if (saved == true && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Hero identity updated and saved.'),
+                              ),
+                            );
+                          }
+                        },
+                      ),
                       const SizedBox(height: 14),
 
                       // 2. 4-Column Lifetime Stats Ribbon
@@ -329,10 +438,12 @@ class HeroJourneyScreen extends StatelessWidget {
                             ],
                           ),
                           InkWell(
-                            onTap: () => _showEquipmentDetailSheet(
-                              context,
-                              equipment.first,
-                            ),
+                            onTap: equipment.isEmpty
+                                ? null
+                                : () => _showEquipmentDetailSheet(
+                                      context,
+                                      equipment.first,
+                                    ),
                             borderRadius: AppDecorations.borderRadiusSm,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -454,7 +565,7 @@ class HeroJourneyScreen extends StatelessWidget {
                           crossAxisCount: 2,
                           mainAxisSpacing: 10.0,
                           crossAxisSpacing: 10.0,
-                          childAspectRatio: 1.18,
+                          childAspectRatio: 0.98,
                         ),
                         itemBuilder: (BuildContext context, int index) {
                           final AchievementBadge badge = badges[index];
@@ -468,6 +579,10 @@ class HeroJourneyScreen extends StatelessWidget {
 
                       // 5. Hero's Chronicle Banner CTA
                       GlassContainer(
+                        onTap: () => ChronicleSheet.show(
+                          context,
+                          repository: repository,
+                        ),
                         gradient: LinearGradient(
                           colors: <Color>[
                             AppColors.purpleContainer.withValues(alpha: 0.38),
@@ -516,7 +631,7 @@ class HeroJourneyScreen extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          'Review 12 past chapter milestones',
+                                          '${repository.chronicleEntries.length} saved field revelations',
                                           style: AppTypography.caption.copyWith(
                                             color: AppColors.onSurfaceVariant,
                                           ),
@@ -536,18 +651,10 @@ class HeroJourneyScreen extends StatelessWidget {
                                 horizontal: 16,
                                 vertical: 6,
                               ),
-                              onPressed: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    backgroundColor: AppColors.elevatedSurface,
-                                    behavior: SnackBarBehavior.floating,
-                                    content: Text(
-                                      'Opening Chapter 3: The Mist Lands chronicle...',
-                                      style: AppTypography.label,
-                                    ),
-                                  ),
-                                );
-                              },
+                              onPressed: () => ChronicleSheet.show(
+                                context,
+                                repository: repository,
+                              ),
                             ),
                           ],
                         ),
@@ -565,9 +672,13 @@ class HeroJourneyScreen extends StatelessWidget {
 }
 
 class _JourneyTopAppBar extends StatelessWidget {
-  const _JourneyTopAppBar({required this.onBackTap});
+  const _JourneyTopAppBar({
+    required this.onBackTap,
+    required this.onNotificationTap,
+  });
 
   final VoidCallback onBackTap;
+  final VoidCallback onNotificationTap;
 
   @override
   Widget build(BuildContext context) {
@@ -605,31 +716,35 @@ class _JourneyTopAppBar extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
-          Container(
-            width: 40,
-            height: 40,
-            decoration: AppDecorations.iconButtonDecoration(),
-            child: Stack(
-              alignment: Alignment.center,
-              children: <Widget>[
-                const Icon(
-                  Icons.notifications_none_rounded,
-                  size: 20,
-                  color: AppColors.mintAccent,
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: AppColors.mintAccent,
-                      shape: BoxShape.circle,
+          InkWell(
+            onTap: onNotificationTap,
+            borderRadius: AppDecorations.borderRadiusMd,
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: AppDecorations.iconButtonDecoration(),
+              child: Stack(
+                alignment: Alignment.center,
+                children: <Widget>[
+                  const Icon(
+                    Icons.notifications_none_rounded,
+                    size: 20,
+                    color: AppColors.mintAccent,
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppColors.mintAccent,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

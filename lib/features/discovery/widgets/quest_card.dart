@@ -12,10 +12,14 @@ class QuestCard extends StatelessWidget {
     super.key,
     required this.quest,
     required this.onEmbark,
+    this.onEdit,
+    this.onDelete,
   });
 
   final Quest quest;
   final VoidCallback onEmbark;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   Color _resolveAccentColor() {
     switch (quest.difficulty) {
@@ -258,6 +262,35 @@ class QuestCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
+              if (quest.isCustom && onEdit != null) ...<Widget>[
+                InkWell(
+                  onTap: onEdit,
+                  borderRadius: AppDecorations.borderRadiusSm,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6.0),
+                    child: Icon(
+                      Icons.edit_outlined,
+                      size: 16,
+                      color: AppColors.mintAccent,
+                    ),
+                  ),
+                ),
+              ],
+              if (quest.isCustom && onDelete != null) ...<Widget>[
+                InkWell(
+                  onTap: onDelete,
+                  borderRadius: AppDecorations.borderRadiusSm,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6.0),
+                    child: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 16,
+                      color: AppColors.errorSoft,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12.0,
