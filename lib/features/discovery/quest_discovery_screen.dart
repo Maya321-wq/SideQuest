@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/data/game_state_repository.dart';
+import '../../core/models/device_location_result.dart';
 import '../../core/models/quest.dart';
 import '../../core/navigation/app_routes.dart';
 import '../../core/theme/app_colors.dart';
@@ -8,8 +9,10 @@ import '../../core/theme/app_typography.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_chip.dart';
 import '../../core/widgets/glass_container.dart';
+import '../shared/realm_weather_banner.dart';
 import 'widgets/featured_quest_card.dart';
 import 'widgets/quest_card.dart';
+import 'widgets/quest_form_sheet.dart';
 
 /// Primary Discovery & Quests Screen (`Image_4_b964d41a.png` / `Image_5_6e435b77.html`).
 ///
@@ -43,10 +46,22 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
     _searchController = TextEditingController(
       text: widget.repository.searchQueryNotifier.value,
     );
+    widget.repository.searchQueryNotifier.addListener(_syncSearchController);
+  }
+
+  void _syncSearchController() {
+    final String repoQuery = widget.repository.searchQueryNotifier.value;
+    if (_searchController.text != repoQuery) {
+      _searchController.value = TextEditingValue(
+        text: repoQuery,
+        selection: TextSelection.collapsed(offset: repoQuery.length),
+      );
+    }
   }
 
   @override
   void dispose() {
+    widget.repository.searchQueryNotifier.removeListener(_syncSearchController);
     _searchController.dispose();
     super.dispose();
   }
@@ -56,6 +71,98 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
       widget.repository.acceptQuest(quest.id);
     }
     AppRoutes.openQuestPortal(context, questId: quest.id);
+  }
+
+  Future<void> _openCreateQuestForm(BuildContext context) async {
+    final Quest? created = await QuestFormSheet.show(
+      context,
+      repository: widget.repository,
+    );
+    if (created != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Forged custom quest "${created.title}".'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openEditQuestForm(BuildContext context, Quest quest) async {
+    final Quest? updated = await QuestFormSheet.show(
+      context,
+      repository: widget.repository,
+      existingQuest: quest,
+    );
+    if (updated != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Updated "${updated.title}".'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteQuest(BuildContext context, Quest quest) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        backgroundColor: AppColors.mainSurface,
+        title: const Text('Delete Custom Quest?', style: AppTypography.heading),
+        content: Text(
+          'Remove "${quest.title}" from your bounty board? This cannot be undone.',
+          style: AppTypography.body,
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.rubyDanger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      final bool deleted = await widget.repository.deleteQuest(quest.id);
+      if (deleted && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Deleted "${quest.title}".'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _syncGpsWeather(BuildContext context) async {
+    final DeviceLocationResult result =
+        await widget.repository.captureGpsReading(refreshWeatherWithGps: true);
+    if (!context.mounted) return;
+    if (result.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'GPS synced (${result.formattedCoordinates}). Refreshing local weather...',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message),
+          action: result.needsSettingsAction
+              ? SnackBarAction(
+                  label: 'Settings',
+                  textColor: AppColors.mintAccent,
+                  onPressed: () => widget.repository.openLocationSettings(),
+                )
+              : null,
+        ),
+      );
+    }
   }
 
   @override
@@ -103,64 +210,88 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: <Widget>[
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                widget.activeOnly
-                                    ? 'ACCEPTED BOUNTIES & EXPEDITIONS'
-                                    : 'BOUNTY BOARD & EXPLORATION',
-                                style: AppTypography.labelSm.copyWith(
-                                  color: AppColors.mintAccent,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.9,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                widget.activeOnly
-                                    ? 'Active Quests'
-                                    : 'Quest Discovery',
-                                style: AppTypography.headlineMd.copyWith(
-                                  color: AppColors.onMintLight,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.mainSurface,
-                              borderRadius: AppDecorations.borderRadiusPill,
-                              border: Border.all(
-                                color:
-                                    AppColors.mintAccent.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.mintAccent,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
                                 Text(
-                                  '${widget.repository.activeQuestsCount + 10} Active',
+                                  widget.activeOnly
+                                      ? 'ACCEPTED BOUNTIES & EXPEDITIONS'
+                                      : 'BOUNTY BOARD & EXPLORATION',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: AppTypography.labelSm.copyWith(
                                     color: AppColors.mintAccent,
                                     fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.9,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  widget.activeOnly
+                                      ? 'Active Quests'
+                                      : 'Quest Discovery',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.headlineMd.copyWith(
+                                    color: AppColors.onMintLight,
                                   ),
                                 ),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              AppButton(
+                                label: 'Forge',
+                                leadingIcon: Icons.add_rounded,
+                                fullWidth: false,
+                                height: 32,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 4,
+                                ),
+                                onPressed: () => _openCreateQuestForm(context),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.mainSurface,
+                                  borderRadius: AppDecorations.borderRadiusPill,
+                                  border: Border.all(
+                                    color: AppColors.mintAccent
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: const BoxDecoration(
+                                        color: AppColors.mintAccent,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${widget.repository.activeQuestsCount} Active',
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.mintAccent,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -273,7 +404,22 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                             }).toList(),
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
+
+                        // Live Open-Meteo Realm Weather Oracle
+                        RealmWeatherBanner(
+                          weather: widget.repository.realmWeather,
+                          isLoading: widget.repository.isLoadingWeather,
+                          errorMessage: widget.repository.weatherError,
+                          isFetchingLocation:
+                              widget.repository.isFetchingLocation,
+                          locationResult:
+                              widget.repository.lastLocationResult,
+                          onRefresh: () =>
+                              widget.repository.refreshRealmWeather(),
+                          onSyncGps: () => _syncGpsWeather(context),
+                        ),
+                        const SizedBox(height: 18),
 
                         // Featured Expedition Header
                         Row(
@@ -347,6 +493,7 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                       // Filtered Quest Cards or Empty State
                       if (displayedQuests.isEmpty)
                         _EmptyDiscoveryState(
+                          activeOnly: widget.activeOnly,
                           onReset: () {
                             _searchController.clear();
                             widget.repository.setSearchQuery('');
@@ -365,6 +512,12 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                               quest: quest,
                               onEmbark: () =>
                                   _openPortal(context, quest, accept: true),
+                              onEdit: quest.isCustom
+                                  ? () => _openEditQuestForm(context, quest)
+                                  : null,
+                              onDelete: quest.isCustom
+                                  ? () => _confirmDeleteQuest(context, quest)
+                                  : null,
                             ),
                           ),
                         ),
@@ -530,8 +683,12 @@ class _DiscoveryTopAppBar extends StatelessWidget {
 }
 
 class _EmptyDiscoveryState extends StatelessWidget {
-  const _EmptyDiscoveryState({required this.onReset});
+  const _EmptyDiscoveryState({
+    required this.activeOnly,
+    required this.onReset,
+  });
 
+  final bool activeOnly;
   final VoidCallback onReset;
 
   @override
@@ -547,18 +704,20 @@ class _EmptyDiscoveryState extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            'No Matching Quests Found',
+            activeOnly ? 'No Active Quests Tracked' : 'No Matching Quests Found',
             style: AppTypography.heading.copyWith(color: AppColors.onSurface),
           ),
           const SizedBox(height: 6),
           Text(
-            'No bounties in this region match your current rune filter or search terms.',
+            activeOnly
+                ? 'Accept a quest from Discovery or forge a custom expedition to track your progress here.'
+                : 'No bounties in this region match your current rune filter or search terms.',
             textAlign: TextAlign.center,
             style: AppTypography.caption,
           ),
           const SizedBox(height: 14),
           AppButton(
-            label: 'Show All Quests',
+            label: activeOnly ? 'Browse Discovery' : 'Show All Quests',
             variant: AppButtonVariant.secondaryOutlined,
             fullWidth: false,
             height: 40,

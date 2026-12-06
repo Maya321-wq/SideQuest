@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'json_parsing.dart';
 
 /// Immutable model representing the player's hero profile, level/XP progress,
 /// lifetime statistics, and map HUD currencies.
@@ -103,6 +104,126 @@ class PlayerProfile {
       rubies: rubies ?? this.rubies,
       energy: energy ?? this.energy,
       avatarAssetPath: avatarAssetPath ?? this.avatarAssetPath,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'mapAlias': mapAlias,
+      'classTitle': classTitle,
+      'nextClassTitle': nextClassTitle,
+      'currentChapter': currentChapter,
+      'level': level,
+      'currentXp': currentXp,
+      'requiredXp': requiredXp,
+      'totalXp': totalXp,
+      'completedQuestsCount': completedQuestsCount,
+      'streakDays': streakDays,
+      'unlockedBadgesCount': unlockedBadgesCount,
+      'totalBadgesCount': totalBadgesCount,
+      'rubies': rubies,
+      'energy': energy,
+      'avatarAssetPath': avatarAssetPath,
+    };
+  }
+
+  factory PlayerProfile.fromJson(Map<String, dynamic> json) {
+    final int totalBadges = JsonParsing.safeInt(
+      json['totalBadgesCount'],
+      32,
+      min: 1,
+      max: 10000,
+    );
+    final int safeRequiredXp = JsonParsing.safeInt(
+      json['requiredXp'],
+      900,
+      min: 100,
+      max: 1000000,
+    );
+    final int safeCurrentXp = JsonParsing.safeInt(
+      json['currentXp'],
+      650,
+      min: 0,
+      max: safeRequiredXp,
+    );
+
+    return PlayerProfile(
+      id: JsonParsing.safeString(
+        json['id'],
+        'hero_kaelen_01',
+        allowEmpty: false,
+      ),
+      name: JsonParsing.safeString(
+        json['name'],
+        'Kaelen Swiftwind',
+        allowEmpty: false,
+      ),
+      mapAlias: JsonParsing.safeString(
+        json['mapAlias'],
+        'Little Fox',
+        allowEmpty: false,
+      ),
+      classTitle: JsonParsing.safeString(
+        json['classTitle'],
+        'Mystic Scout',
+        allowEmpty: false,
+      ),
+      nextClassTitle: JsonParsing.safeString(
+        json['nextClassTitle'],
+        'Arch-Seeker',
+        allowEmpty: false,
+      ),
+      currentChapter: JsonParsing.safeString(
+        json['currentChapter'],
+        'CHAPTER 3: THE MIST LANDS',
+        allowEmpty: false,
+      ),
+      level: JsonParsing.safeInt(json['level'], 12, min: 1, max: 999),
+      currentXp: safeCurrentXp,
+      requiredXp: safeRequiredXp,
+      totalXp: JsonParsing.safeInt(
+        json['totalXp'],
+        5420,
+        min: 0,
+        max: 100000000,
+      ),
+      completedQuestsCount: JsonParsing.safeInt(
+        json['completedQuestsCount'],
+        42,
+        min: 0,
+        max: 1000000,
+      ),
+      streakDays: JsonParsing.safeInt(
+        json['streakDays'],
+        7,
+        min: 0,
+        max: 36500,
+      ),
+      unlockedBadgesCount: JsonParsing.safeInt(
+        json['unlockedBadgesCount'],
+        16,
+        min: 0,
+        max: totalBadges,
+      ),
+      totalBadgesCount: totalBadges,
+      rubies: JsonParsing.safeInt(
+        json['rubies'],
+        150,
+        min: 0,
+        max: 10000000,
+      ),
+      energy: JsonParsing.safeInt(
+        json['energy'],
+        2000,
+        min: 0,
+        max: 10000000,
+      ),
+      avatarAssetPath: JsonParsing.safeNullableString(
+        json['avatarAssetPath'],
+        emptyAsNull: true,
+      ),
     );
   }
 }

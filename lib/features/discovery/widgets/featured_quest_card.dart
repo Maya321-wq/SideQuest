@@ -244,7 +244,7 @@ class _FeaturedBannerArtwork extends StatelessWidget {
       return Image.asset(
         assetPath!,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const _FallbackStarlightCavernBanner(),
+        errorBuilder: (_, _, _) => const _FallbackStarlightCavernBanner(),
       );
     }
     return const _FallbackStarlightCavernBanner();

@@ -71,7 +71,7 @@ class HeroHeader extends StatelessWidget {
                       ? Image.asset(
                           profile.avatarAssetPath!,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
+                          errorBuilder: (_, _, _) =>
                               const _DefaultFoxHeroAvatar(),
                         )
                       : const _DefaultFoxHeroAvatar(),

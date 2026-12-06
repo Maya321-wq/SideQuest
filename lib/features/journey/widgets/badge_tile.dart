@@ -120,7 +120,7 @@ class BadgeTile extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
 
                   // Bottom section: Title, Description, and XP Claimed / Progress Bar
                   Column(
