@@ -1,5 +1,5 @@
 name: sidequest
-description: "A new Flutter project."
+description: "SideQuest — Mystic Grove RPG outdoor questing & adventure companion built with Flutter and Dart."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -23,3 +23,21 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/adventure_map_bg.png
+    - assets/icons/app_icon.png
+    - assets/icons/splash_emblem.png
+
+# Pre-generated launcher icons are already installed in android/, ios/, and web/.
+# To regenerate after updating assets/icons/app_icon.png, add flutter_launcher_icons
+# to dev_dependencies and run: dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  image_path: "assets/icons/app_icon.png"
+  adaptive_icon_background: "#0D141E"
+  adaptive_icon_foreground: "assets/icons/app_icon.png"
+  web:
+    generate: true
+    image_path: "assets/icons/app_icon.png"
+    background_color: "#0D141E"
+    theme_color: "#00F5D4"

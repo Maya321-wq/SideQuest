@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+
 import '../../core/data/game_state_repository.dart';
 import '../../core/models/device_location_result.dart';
 import '../../core/models/quest.dart';
+import '../../core/services/local_storage_service.dart';
 import '../../core/navigation/app_routes.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_decorations.dart';
@@ -80,9 +82,7 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
     );
     if (created != null && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Forged custom quest "${created.title}".'),
-        ),
+        SnackBar(content: Text('Forged custom quest "${created.title}".')),
       );
     }
   }
@@ -94,11 +94,8 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
       existingQuest: quest,
     );
     if (updated != null && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Updated "${updated.title}".'),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Updated "${updated.title}".')));
     }
   }
 
@@ -126,11 +123,25 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
       ),
     );
     if (confirmed == true) {
-      final bool deleted = await widget.repository.deleteQuest(quest.id);
-      if (deleted && context.mounted) {
+      try {
+        final bool deleted = await widget.repository.deleteQuest(quest.id);
+        if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Deleted "${quest.title}".'),
+            content: Text(
+              deleted
+                  ? 'Deleted "${quest.title}".'
+                  : 'Could not delete "${quest.title}" because it is no longer available.',
+            ),
+          ),
+        );
+      } on StorageException catch (error) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not delete "${quest.title}": ${error.message}',
+            ),
           ),
         );
       }
@@ -138,8 +149,8 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
   }
 
   Future<void> _syncGpsWeather(BuildContext context) async {
-    final DeviceLocationResult result =
-        await widget.repository.captureGpsReading(refreshWeatherWithGps: true);
+    final DeviceLocationResult result = await widget.repository
+        .captureGpsReading(refreshWeatherWithGps: true);
     if (!context.mounted) return;
     if (result.isSuccess) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -174,7 +185,7 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
         final QuestCategory selectedCategory =
             widget.repository.selectedQuestCategoryNotifier.value;
         final List<Quest> displayedQuests = widget.activeOnly
-            ? widget.repository.acceptedQuests
+            ? widget.repository.activeQuests
             : widget.repository.filteredDiscoveryQuests;
 
         return Container(
@@ -265,8 +276,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                   color: AppColors.mainSurface,
                                   borderRadius: AppDecorations.borderRadiusPill,
                                   border: Border.all(
-                                    color: AppColors.mintAccent
-                                        .withValues(alpha: 0.35),
+                                    color: AppColors.mintAccent.withValues(
+                                      alpha: 0.35,
+                                    ),
                                   ),
                                 ),
                                 child: Row(
@@ -305,12 +317,14 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                               child: Container(
                                 height: 42,
                                 decoration: BoxDecoration(
-                                  color: AppColors.mainSurface
-                                      .withValues(alpha: 0.92),
+                                  color: AppColors.mainSurface.withValues(
+                                    alpha: 0.92,
+                                  ),
                                   borderRadius: AppDecorations.borderRadiusMd,
                                   border: Border.all(
-                                    color: AppColors.outlineVariant
-                                        .withValues(alpha: 0.45),
+                                    color: AppColors.outlineVariant.withValues(
+                                      alpha: 0.45,
+                                    ),
                                   ),
                                 ),
                                 child: TextField(
@@ -330,7 +344,8 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                       size: 18,
                                       color: AppColors.secondaryText,
                                     ),
-                                    suffixIcon: _searchController.text.isNotEmpty
+                                    suffixIcon:
+                                        _searchController.text.isNotEmpty
                                         ? IconButton(
                                             icon: const Icon(
                                               Icons.close_rounded,
@@ -339,8 +354,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                             ),
                                             onPressed: () {
                                               _searchController.clear();
-                                              widget.repository
-                                                  .setSearchQuery('');
+                                              widget.repository.setSearchQuery(
+                                                '',
+                                              );
                                             },
                                           )
                                         : null,
@@ -361,8 +377,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                 onTap: () {
                                   _searchController.clear();
                                   widget.repository.setSearchQuery('');
-                                  widget.repository
-                                      .setQuestCategory(QuestCategory.all);
+                                  widget.repository.setQuestCategory(
+                                    QuestCategory.all,
+                                  );
                                 },
                                 borderRadius: AppDecorations.borderRadiusMd,
                                 child: Container(
@@ -386,8 +403,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
-                            children: QuestCategory.values
-                                .map((QuestCategory category) {
+                            children: QuestCategory.values.map((
+                              QuestCategory category,
+                            ) {
                               final bool isSelected =
                                   category == selectedCategory;
                               return Padding(
@@ -413,8 +431,7 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                           errorMessage: widget.repository.weatherError,
                           isFetchingLocation:
                               widget.repository.isFetchingLocation,
-                          locationResult:
-                              widget.repository.lastLocationResult,
+                          locationResult: widget.repository.lastLocationResult,
                           onRefresh: () =>
                               widget.repository.refreshRealmWeather(),
                           onSyncGps: () => _syncGpsWeather(context),
@@ -442,12 +459,6 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                   ),
                                 ),
                               ],
-                            ),
-                            Text(
-                              'Resets 11h 24m',
-                              style: AppTypography.labelSm.copyWith(
-                                color: AppColors.onSurfaceVariant,
-                              ),
                             ),
                           ],
                         ),
@@ -479,8 +490,8 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                           ),
                           Text(
                             widget.activeOnly
-                                ? '${displayedQuests.length} Tracked'
-                                : 'Sorted by Nearby',
+                                ? '${displayedQuests.length} Active'
+                                : 'Quest board order',
                             style: AppTypography.labelSm.copyWith(
                               color: AppColors.mintAccent,
                               fontWeight: FontWeight.w600,
@@ -497,8 +508,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                           onReset: () {
                             _searchController.clear();
                             widget.repository.setSearchQuery('');
-                            widget.repository
-                                .setQuestCategory(QuestCategory.all);
+                            widget.repository.setQuestCategory(
+                              QuestCategory.all,
+                            );
                             if (widget.activeOnly) {
                               widget.repository.setSelectedTab(2);
                             }
@@ -527,8 +539,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                       // World Map Sync Teaser Card
                       GlassContainer(
                         gradient: AppDecorations.heroCardGradient,
-                        borderColor:
-                            AppColors.purpleSoft.withValues(alpha: 0.35),
+                        borderColor: AppColors.purpleSoft.withValues(
+                          alpha: 0.35,
+                        ),
                         onTap: () => widget.repository.setSelectedTab(0),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -538,7 +551,7 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(
-                                    'WORLD MAP SYNC',
+                                    'ADVENTURE MAP',
                                     style: AppTypography.labelSm.copyWith(
                                       color: AppColors.mintAccent,
                                       fontWeight: FontWeight.w700,
@@ -547,14 +560,14 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    'Track Active Waypoints',
+                                    'Open Adventure Map',
                                     style: AppTypography.heading.copyWith(
                                       color: AppColors.onSurface,
                                     ),
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    'Pin your accepted bounties directly to the live regional compass.',
+                                    'View your stage progress on the Adventure Map.',
                                     style: AppTypography.caption.copyWith(
                                       color: AppColors.onSurfaceVariant,
                                     ),
@@ -567,8 +580,9 @@ class _QuestDiscoveryScreenState extends State<QuestDiscoveryScreen> {
                               width: 48,
                               height: 48,
                               decoration: BoxDecoration(
-                                color:
-                                    AppColors.mintAccent.withValues(alpha: 0.18),
+                                color: AppColors.mintAccent.withValues(
+                                  alpha: 0.18,
+                                ),
                                 borderRadius: AppDecorations.borderRadiusMd,
                                 border: Border.all(
                                   color: AppColors.mintAccent,
@@ -683,10 +697,7 @@ class _DiscoveryTopAppBar extends StatelessWidget {
 }
 
 class _EmptyDiscoveryState extends StatelessWidget {
-  const _EmptyDiscoveryState({
-    required this.activeOnly,
-    required this.onReset,
-  });
+  const _EmptyDiscoveryState({required this.activeOnly, required this.onReset});
 
   final bool activeOnly;
   final VoidCallback onReset;
@@ -704,7 +715,9 @@ class _EmptyDiscoveryState extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            activeOnly ? 'No Active Quests Tracked' : 'No Matching Quests Found',
+            activeOnly
+                ? 'No Active Quests Tracked'
+                : 'No Matching Quests Found',
             style: AppTypography.heading.copyWith(color: AppColors.onSurface),
           ),
           const SizedBox(height: 6),

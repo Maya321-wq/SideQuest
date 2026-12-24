@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'json_parsing.dart';
 
 /// Immutable model representing the player's hero profile, level/XP progress,
-/// lifetime statistics, and map HUD currencies.
+/// lifetime statistics, calendar-day streak tracking, and map HUD currencies.
 @immutable
 class PlayerProfile {
   const PlayerProfile({
@@ -23,7 +23,19 @@ class PlayerProfile {
     required this.rubies,
     required this.energy,
     this.avatarAssetPath,
+    this.lastQuestCompletedAt,
   });
+
+  /// Canonical class rank progression milestones indexed by minimum level.
+  static const List<({int minLevel, String title})> rankLadder =
+      <({int minLevel, String title})>[
+    (minLevel: 1, title: 'Novice Wayfarer'),
+    (minLevel: 6, title: 'Trail Pathfinder'),
+    (minLevel: 10, title: 'Mystic Scout'),
+    (minLevel: 13, title: 'Arch-Seeker'),
+    (minLevel: 17, title: 'Grove Sentinel'),
+    (minLevel: 22, title: 'Astral Warden'),
+  ];
 
   final String id;
 
@@ -36,7 +48,7 @@ class PlayerProfile {
   /// Current class rank (`Mystic Scout`).
   final String classTitle;
 
-  /// Next rank milestone (`Arch-Seeker`).
+  /// Next rank milestone (`Arch-Seeker`, or same as [classTitle] at max rank).
   final String nextClassTitle;
 
   /// Active story chapter subtitle (`CHAPTER 3: THE MIST LANDS`).
@@ -54,12 +66,49 @@ class PlayerProfile {
   final int energy;
   final String? avatarAssetPath;
 
+  /// Calendar date/timestamp of the most recent completed quest for real day-streak tracking.
+  final DateTime? lastQuestCompletedAt;
+
   double get xpProgressRatio {
     if (requiredXp <= 0) return 0.0;
     return (currentXp / requiredXp).clamp(0.0, 1.0);
   }
 
   int get xpPercentage => (xpProgressRatio * 100).round();
+
+  /// Returns the next canonical class rank milestone strictly above [level],
+  /// or `null` if the hero has achieved the highest rank.
+  ({int minLevel, String title})? get nextRankMilestone {
+    for (final ({int minLevel, String title}) tier in rankLadder) {
+      if (tier.minLevel > level) {
+        return tier;
+      }
+    }
+    return null;
+  }
+
+  /// Resolves the canonical class title for [level].
+  static String classTitleForLevel(int level) {
+    String resolved = rankLadder.first.title;
+    for (final ({int minLevel, String title}) tier in rankLadder) {
+      if (level >= tier.minLevel) {
+        resolved = tier.title;
+      }
+    }
+    return resolved;
+  }
+
+  /// Truthful progression label for the Hero's Journey XP bar footer.
+  String get progressionFooterLabel {
+    final ({int minLevel, String title})? nextMilestone = nextRankMilestone;
+    if (nextMilestone == null) {
+      return '$xpPercentage% to Level ${level + 1} · Master Rank ($classTitle)';
+    }
+    if (nextMilestone.minLevel == level + 1) {
+      return '$xpPercentage% to Level ${level + 1} · Unlocks ${nextMilestone.title}';
+    }
+    return '$xpPercentage% to Level ${level + 1} · ${nextMilestone.title} at Lv. ${nextMilestone.minLevel}';
+  }
 
   String get formattedTotalXp {
     final String raw = totalXp.toString();
@@ -85,6 +134,8 @@ class PlayerProfile {
     int? rubies,
     int? energy,
     String? avatarAssetPath,
+    DateTime? lastQuestCompletedAt,
+    bool clearLastQuestCompletedAt = false,
   }) {
     return PlayerProfile(
       id: id ?? this.id,
@@ -104,6 +155,9 @@ class PlayerProfile {
       rubies: rubies ?? this.rubies,
       energy: energy ?? this.energy,
       avatarAssetPath: avatarAssetPath ?? this.avatarAssetPath,
+      lastQuestCompletedAt: clearLastQuestCompletedAt
+          ? null
+          : (lastQuestCompletedAt ?? this.lastQuestCompletedAt),
     );
   }
 
@@ -126,13 +180,14 @@ class PlayerProfile {
       'rubies': rubies,
       'energy': energy,
       'avatarAssetPath': avatarAssetPath,
+      'lastQuestCompletedAt': lastQuestCompletedAt?.toIso8601String(),
     };
   }
 
   factory PlayerProfile.fromJson(Map<String, dynamic> json) {
     final int totalBadges = JsonParsing.safeInt(
       json['totalBadgesCount'],
-      32,
+      6,
       min: 1,
       max: 10000,
     );
@@ -148,6 +203,13 @@ class PlayerProfile {
       min: 0,
       max: safeRequiredXp,
     );
+    final int safeLevel = JsonParsing.safeInt(json['level'], 12, min: 1, max: 999);
+    final String? rawLastCompleted = JsonParsing.safeNullableString(
+      json['lastQuestCompletedAt'],
+      emptyAsNull: true,
+    );
+    final DateTime? parsedLastCompleted =
+        rawLastCompleted == null ? null : DateTime.tryParse(rawLastCompleted);
 
     return PlayerProfile(
       id: JsonParsing.safeString(
@@ -167,7 +229,7 @@ class PlayerProfile {
       ),
       classTitle: JsonParsing.safeString(
         json['classTitle'],
-        'Mystic Scout',
+        classTitleForLevel(safeLevel),
         allowEmpty: false,
       ),
       nextClassTitle: JsonParsing.safeString(
@@ -180,7 +242,7 @@ class PlayerProfile {
         'CHAPTER 3: THE MIST LANDS',
         allowEmpty: false,
       ),
-      level: JsonParsing.safeInt(json['level'], 12, min: 1, max: 999),
+      level: safeLevel,
       currentXp: safeCurrentXp,
       requiredXp: safeRequiredXp,
       totalXp: JsonParsing.safeInt(
@@ -203,7 +265,7 @@ class PlayerProfile {
       ),
       unlockedBadgesCount: JsonParsing.safeInt(
         json['unlockedBadgesCount'],
-        16,
+        4,
         min: 0,
         max: totalBadges,
       ),
@@ -224,6 +286,7 @@ class PlayerProfile {
         json['avatarAssetPath'],
         emptyAsNull: true,
       ),
+      lastQuestCompletedAt: parsedLastCompleted,
     );
   }
 }

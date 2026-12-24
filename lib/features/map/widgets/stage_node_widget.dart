@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+
 import '../../../core/models/stage_node.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_decorations.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/widgets/phase3_motion.dart';
 
 /// Interactive waypoint node rendered along the Adventure Map S-curve trail.
 ///
@@ -37,7 +39,23 @@ class _StageNodeWidgetState extends State<StageNodeWidget>
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    )..repeat(reverse: true);
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncPulseController();
+  }
+
+  void _syncPulseController() {
+    if (Phase3Motion.isReducedMotion(context)) {
+      _pulseController
+        ..stop()
+        ..value = 0.5;
+    } else if (!_pulseController.isAnimating) {
+      _pulseController.repeat(reverse: true);
+    }
   }
 
   @override
@@ -362,8 +380,7 @@ class _DashedRingPainter extends CustomPainter {
     const double sweepPerDash = (3.14159265 * 2) / (dashCount * 2);
 
     for (int i = 0; i < dashCount; i++) {
-      final double startAngle =
-          rotationRadians + (i * sweepPerDash * 2);
+      final double startAngle = rotationRadians + (i * sweepPerDash * 2);
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: radius),
         startAngle,

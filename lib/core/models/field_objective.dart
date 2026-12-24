@@ -23,6 +23,8 @@ class FieldObjective {
     this.progress = 0.0,
     this.remainingSeconds = 0,
     this.isGpsVerified = false,
+    this.isGpsObjective,
+    this.isJournalObjectiveOverride,
   });
 
   final String id;
@@ -39,6 +41,15 @@ class FieldObjective {
   /// Whether this objective was verified via proximity GPS.
   final bool isGpsVerified;
 
+  /// Explicit persisted classification for GPS waypoint objectives.
+  ///
+  /// When `null` (legacy persisted records), falls back to conservative keyword
+  /// inspection for migration compatibility only.
+  final bool? isGpsObjective;
+
+  /// Optional explicit override for journal/chronicle objectives.
+  final bool? isJournalObjectiveOverride;
+
   double get clampedProgress =>
       progress.isFinite ? progress.clamp(0.0, 1.0).toDouble() : 0.0;
 
@@ -48,23 +59,32 @@ class FieldObjective {
 
   /// Whether this objective must be fulfilled by inscribing a Chronicle entry.
   bool get isJournalObjective {
+    if (isJournalObjectiveOverride != null) {
+      return isJournalObjectiveOverride!;
+    }
     final String lower = title.toLowerCase();
-    return lower.contains('journal') ||
+    return lower.contains('field journal') ||
         lower.contains('inscribe') ||
         lower.contains('chronicle');
   }
 
-  /// Whether this objective tracks a GPS waypoint arrival/check-in.
+  /// Whether this objective requires GPS waypoint arrival verification.
+  ///
+  /// Prefers the explicit [isGpsObjective] flag to avoid misclassifying custom
+  /// quests (e.g. "Reach out to a mentor").
   bool get requiresGpsVerification {
-    final String lowerTitle = title.toLowerCase();
+    if (isGpsObjective != null) {
+      return isGpsObjective!;
+    }
+    if (isGpsVerified) return true;
     final String lowerSubtitle = subtitle.toLowerCase();
-    return isGpsVerified ||
-        lowerSubtitle.contains('gps') ||
-        lowerTitle.contains('gps') ||
-        lowerTitle.contains('waypoint') ||
-        lowerTitle.contains('reach ') ||
-        lowerTitle.contains('arrive at ') ||
-        lowerTitle.contains('journey to ');
+    final String lowerTitle = title.toLowerCase();
+    return lowerSubtitle.contains('proximity gps') ||
+        lowerSubtitle.contains('gps verified') ||
+        lowerSubtitle.contains('gps logged') ||
+        lowerSubtitle.contains('requires gps') ||
+        lowerTitle.contains('[gps]') ||
+        lowerTitle.contains('gps waypoint');
   }
 
   String get formattedRemainingTime {
@@ -84,6 +104,8 @@ class FieldObjective {
     double? progress,
     int? remainingSeconds,
     bool? isGpsVerified,
+    bool? isGpsObjective,
+    bool? isJournalObjectiveOverride,
   }) {
     return FieldObjective(
       id: id ?? this.id,
@@ -93,6 +115,9 @@ class FieldObjective {
       progress: progress ?? this.progress,
       remainingSeconds: remainingSeconds ?? this.remainingSeconds,
       isGpsVerified: isGpsVerified ?? this.isGpsVerified,
+      isGpsObjective: isGpsObjective ?? this.isGpsObjective,
+      isJournalObjectiveOverride:
+          isJournalObjectiveOverride ?? this.isJournalObjectiveOverride,
     );
   }
 
@@ -105,6 +130,8 @@ class FieldObjective {
       'progress': clampedProgress,
       'remainingSeconds': remainingSeconds < 0 ? 0 : remainingSeconds,
       'isGpsVerified': isGpsVerified,
+      'isGpsObjective': isGpsObjective ?? requiresGpsVerification,
+      'isJournalObjective': isJournalObjective,
     };
   }
 
@@ -130,7 +157,8 @@ class FieldObjective {
             min: 0,
             max: 86400,
           );
-
+    final Object? rawGpsFlag = json['isGpsObjective'];
+    final Object? rawJournalFlag = json['isJournalObjective'];
     return FieldObjective(
       id: JsonParsing.safeString(
         json['id'],
@@ -147,6 +175,9 @@ class FieldObjective {
       progress: safeProgress,
       remainingSeconds: safeSeconds,
       isGpsVerified: JsonParsing.safeBool(json['isGpsVerified'], false),
+      isGpsObjective: rawGpsFlag is bool ? rawGpsFlag : null,
+      isJournalObjectiveOverride:
+          rawJournalFlag is bool ? rawJournalFlag : null,
     );
   }
 }

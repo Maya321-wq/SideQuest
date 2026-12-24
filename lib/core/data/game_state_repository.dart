@@ -10,6 +10,7 @@ import '../models/equipment_item.dart';
 import '../models/field_objective.dart';
 import '../models/player_profile.dart';
 import '../models/quest.dart';
+import '../models/realm_notification.dart';
 import '../models/realm_weather.dart';
 import '../models/required_artifact.dart';
 import '../models/stage_node.dart';
@@ -17,6 +18,18 @@ import '../services/local_storage_service.dart';
 import '../services/location_service.dart';
 import '../services/realm_weather_api_service.dart';
 import 'mock_data.dart';
+
+class _ObjectiveTimerSession {
+  const _ObjectiveTimerSession({
+    required this.startedAt,
+    required this.initialRemainingSeconds,
+    required this.initialProgress,
+  });
+
+  final DateTime startedAt;
+  final int initialRemainingSeconds;
+  final double initialProgress;
+}
 
 /// Shared application state repository using Flutter's native [ChangeNotifier]
 /// and [ValueNotifier].
@@ -29,11 +42,13 @@ class GameStateRepository extends ChangeNotifier {
     LocalStorageService? storageService,
     RealmWeatherApiService? weatherService,
     LocationService? locationService,
+    DateTime Function()? now,
   }) : _storageService =
            storageService ?? SharedPreferencesLocalStorageService(),
        _weatherService = weatherService ?? RealmWeatherApiService(),
        _locationService = locationService ?? const GeolocatorLocationService(),
        _ownsWeatherService = weatherService == null,
+       _now = now ?? DateTime.now,
        _playerProfile = MockData.initialPlayerProfile,
        _quests = List<Quest>.of(MockData.initialQuests),
        _stages = List<StageNode>.of(MockData.initialStages),
@@ -42,6 +57,14 @@ class GameStateRepository extends ChangeNotifier {
        _chronicleEntries = List<ChronicleEntry>.of(
          MockData.initialChronicleEntries,
        ),
+       _claimedRewardQuestIds = MockData.initialQuests
+           .where((Quest q) => q.isCompleted)
+           .map((Quest q) => q.id)
+           .toSet(),
+       _awardedBadgeIds = MockData.initialBadges
+           .where((AchievementBadge b) => b.isUnlocked)
+           .map((AchievementBadge b) => b.id)
+           .toSet(),
        selectedTabNotifier = ValueNotifier<int>(0),
        selectedStageNumberNotifier = ValueNotifier<int>(21),
        searchQueryNotifier = ValueNotifier<String>(''),
@@ -56,6 +79,7 @@ class GameStateRepository extends ChangeNotifier {
   final RealmWeatherApiService _weatherService;
   final LocationService _locationService;
   final bool _ownsWeatherService;
+  final DateTime Function() _now;
 
   PlayerProfile _playerProfile;
   List<Quest> _quests;
@@ -63,11 +87,17 @@ class GameStateRepository extends ChangeNotifier {
   List<EquipmentItem> _equipment;
   List<AchievementBadge> _badges;
   List<ChronicleEntry> _chronicleEntries;
+  Set<String> _claimedRewardQuestIds;
+  Set<String> _awardedBadgeIds;
+  final Map<String, _ObjectiveTimerSession> _objectiveTimerSessions =
+      <String, _ObjectiveTimerSession>{};
   bool _manaWellHarvested = false;
+  List<AchievementBadge> _lastUnlockedBadges = const <AchievementBadge>[];
+  int _lastBadgeXpBonusAwarded = 0;
 
   static const double waypointProximityMeters = 250.0;
 
-  // Phase 2 async loading / error / network / GPS states
+  // Phase 2/3 async loading / error / network / GPS states
   bool _isInitializing = false;
   bool _isInitialized = false;
   Future<void>? _initFuture;
@@ -80,6 +110,7 @@ class GameStateRepository extends ChangeNotifier {
   DeviceLocationResult? _lastLocationResult;
   Future<DeviceLocationResult>? _activeLocationFuture;
   Future<void> _persistChain = Future<void>.value();
+  Timer? _persistDebounceTimer;
 
   /// Reactive notifiers for fine-grained UI controls.
   final ValueNotifier<int> selectedTabNotifier;
@@ -100,6 +131,8 @@ class GameStateRepository extends ChangeNotifier {
   List<ChronicleEntry> get chronicleEntries =>
       List<ChronicleEntry>.unmodifiable(_chronicleEntries);
   bool get manaWellHarvested => _manaWellHarvested;
+  bool hasChronicleEntryForQuest(String questId) =>
+      _chronicleEntries.any((ChronicleEntry entry) => entry.questId == questId);
 
   bool get isInitializing => _isInitializing;
   bool get isInitialized => _isInitialized;
@@ -152,6 +185,7 @@ class GameStateRepository extends ChangeNotifier {
 
     return _quests.where((Quest quest) {
       if (quest.isFeatured) return false;
+      if (quest.isCompleted && quest.id.startsWith('quest_stage')) return false;
 
       final bool matchesCategory =
           category == QuestCategory.all || quest.category == category;
@@ -168,9 +202,84 @@ class GameStateRepository extends ChangeNotifier {
     }).toList();
   }
 
-  /// Returns quests that have been accepted by the hero (for the Quests tab).
+  bool isQuestRewardClaimed(String questId) =>
+      _claimedRewardQuestIds.contains(questId);
+
+  List<AchievementBadge> get lastUnlockedBadges =>
+      List<AchievementBadge>.unmodifiable(_lastUnlockedBadges);
+
+  int get lastBadgeXpBonusAwarded => _lastBadgeXpBonusAwarded;
+
+  /// Returns active (accepted and incomplete) quests matching [activeQuestsCount].
+  List<Quest> get activeQuests =>
+      _quests.where((Quest q) => q.isAccepted && !q.isCompleted).toList();
+
+  /// Returns completed quests whose rewards have been claimed.
+  List<Quest> get completedQuests =>
+      _quests.where((Quest q) => q.isCompleted).toList();
+
+  /// Returns quests that have been accepted by the hero (active + completed).
   List<Quest> get acceptedQuests =>
       _quests.where((Quest q) => q.isAccepted).toList();
+
+  /// Real actionable notifications derived strictly from current realm state.
+  List<RealmNotification> get notifications {
+    final List<RealmNotification> items = <RealmNotification>[];
+    if (_recoveryWarnings.isNotEmpty) {
+      items.add(
+        RealmNotification(
+          id: 'notif_storage_recovery',
+          title: 'Realm data recovered',
+          subtitle: _recoveryWarnings.first,
+          kind: RealmNotificationKind.storageWarning,
+          icon: Icons.warning_amber_rounded,
+          targetTabIndex: 3,
+        ),
+      );
+    }
+    for (final Quest quest in _quests) {
+      if (quest.isEligibleForCompletion &&
+          !_claimedRewardQuestIds.contains(quest.id)) {
+        items.add(
+          RealmNotification(
+            id: 'notif_quest_ready_${quest.id}',
+            title: 'Reward ready to claim',
+            subtitle: '${quest.title} (+${quest.xpReward} XP)',
+            kind: RealmNotificationKind.questReady,
+            icon: Icons.workspace_premium_rounded,
+            targetQuestId: quest.id,
+          ),
+        );
+      }
+    }
+    if (!_manaWellHarvested) {
+      items.add(
+        const RealmNotification(
+          id: 'notif_mana_well',
+          title: 'Mana Well charged',
+          subtitle: 'Harvest +50 XP, +250 Energy, and +10 Rubies on the map',
+          kind: RealmNotificationKind.manaWellReady,
+          icon: Icons.auto_awesome_rounded,
+          targetTabIndex: 0,
+        ),
+      );
+    }
+    for (final AchievementBadge badge in _badges) {
+      if (badge.isUnlocked && badge.isRecent) {
+        items.add(
+          RealmNotification(
+            id: 'notif_badge_${badge.id}',
+            title: 'Badge unlocked: ${badge.title}',
+            subtitle: badge.description,
+            kind: RealmNotificationKind.badgeUnlocked,
+            icon: badge.icon,
+            targetTabIndex: 3,
+          ),
+        );
+      }
+    }
+    return List<RealmNotification>.unmodifiable(items);
+  }
 
   /// Returns achievement badges filtered by the selected [BadgeCategory].
   List<AchievementBadge> get filteredBadges {
@@ -274,6 +383,14 @@ class GameStateRepository extends ChangeNotifier {
           _badges = List<AchievementBadge>.of(snapshot.badges);
         }
         _chronicleEntries = List<ChronicleEntry>.of(snapshot.chronicleEntries);
+        _claimedRewardQuestIds = Set<String>.of(snapshot.claimedRewardQuestIds);
+        _awardedBadgeIds = Set<String>.of(snapshot.awardedBadgeIds);
+        for (final Quest q in _quests) {
+          if (q.isCompleted) {
+            _claimedRewardQuestIds.add(q.id);
+          }
+        }
+        _syncBadgeTotals();
         _manaWellHarvested = snapshot.manaWellHarvested;
         selectedStageNumberNotifier.value = snapshot.selectedStageNumber;
         if (snapshot.hasRecoveryWarnings) {
@@ -322,8 +439,19 @@ class GameStateRepository extends ChangeNotifier {
     _chronicleEntries = List<ChronicleEntry>.of(
       MockData.initialChronicleEntries,
     );
+    _claimedRewardQuestIds = MockData.initialQuests
+        .where((Quest q) => q.isCompleted)
+        .map((Quest q) => q.id)
+        .toSet();
+    _awardedBadgeIds = MockData.initialBadges
+        .where((AchievementBadge b) => b.isUnlocked)
+        .map((AchievementBadge b) => b.id)
+        .toSet();
+    _lastUnlockedBadges = const <AchievementBadge>[];
+    _lastBadgeXpBonusAwarded = 0;
     _manaWellHarvested = false;
     selectedStageNumberNotifier.value = 21;
+    _syncBadgeTotals();
     notifyListeners();
 
     final PersistedGameSnapshot resetSnapshot = _captureSnapshot();
@@ -362,7 +490,19 @@ class GameStateRepository extends ChangeNotifier {
       chronicleEntries: List<ChronicleEntry>.of(_chronicleEntries),
       manaWellHarvested: _manaWellHarvested,
       selectedStageNumber: selectedStageNumberNotifier.value,
+      claimedRewardQuestIds: Set<String>.unmodifiable(_claimedRewardQuestIds),
+      awardedBadgeIds: Set<String>.unmodifiable(_awardedBadgeIds),
+      schemaVersion: PersistedGameSnapshot.currentSchemaVersion,
     );
+  }
+
+  void _schedulePersistDebounced({
+    Duration delay = const Duration(milliseconds: 900),
+  }) {
+    _persistDebounceTimer?.cancel();
+    _persistDebounceTimer = Timer(delay, () {
+      unawaited(_schedulePersist());
+    });
   }
 
   Future<void> _enqueuePersistTask(Future<void> Function() task) {
@@ -416,7 +556,10 @@ class GameStateRepository extends ChangeNotifier {
     _badges = List<AchievementBadge>.of(snapshot.badges);
     _chronicleEntries = List<ChronicleEntry>.of(snapshot.chronicleEntries);
     _manaWellHarvested = snapshot.manaWellHarvested;
+    _claimedRewardQuestIds = Set<String>.of(snapshot.claimedRewardQuestIds);
+    _awardedBadgeIds = Set<String>.of(snapshot.awardedBadgeIds);
     selectedStageNumberNotifier.value = snapshot.selectedStageNumber;
+    _syncBadgeTotals();
   }
 
   // ─── Navigation & Filter Actions ────────────────────────────────────────────
@@ -635,9 +778,10 @@ class GameStateRepository extends ChangeNotifier {
     // Protect core stage-linked / featured seed quests from accidental deletion
     if (!target.isCustom) return false;
 
+    final PersistedGameSnapshot previousSnapshot = _captureSnapshot();
     _quests.removeAt(index);
     notifyListeners();
-    await _schedulePersist();
+    await _persistFormMutation(previousSnapshot);
     return true;
   }
 
@@ -736,36 +880,53 @@ class GameStateRepository extends ChangeNotifier {
     await _persistFormMutation(previousSnapshot);
   }
 
-  Future<void> deleteChronicleEntry(String entryId) async {
-    _chronicleEntries.removeWhere((ChronicleEntry e) => e.id == entryId);
+  Future<bool> deleteChronicleEntry(String entryId) async {
+    final int index = _chronicleEntries.indexWhere(
+      (ChronicleEntry entry) => entry.id == entryId,
+    );
+    if (index == -1) return false;
+
+    final PersistedGameSnapshot previousSnapshot = _captureSnapshot();
+    _chronicleEntries.removeAt(index);
     notifyListeners();
-    await _schedulePersist();
+    await _persistFormMutation(previousSnapshot);
+    return true;
   }
 
   // ─── Phase 2: Live Open-Meteo Weather API Integration ───────────────────────
 
-  Future<void> refreshRealmWeather({bool useDeviceLocation = false}) async {
+  Future<void> refreshRealmWeather({
+    bool useDeviceLocation = false,
+    bool forceRefresh = false,
+  }) async {
     if (_isLoadingWeather) return;
     _isLoadingWeather = true;
     _weatherError = null;
     notifyListeners();
 
-    double latitude = _lastLocationResult?.isSuccess == true
-        ? _lastLocationResult!.latitude!
-        : ApiConfig.defaultLatitude;
-    double longitude = _lastLocationResult?.isSuccess == true
-        ? _lastLocationResult!.longitude!
-        : ApiConfig.defaultLongitude;
-    String regionLabel = _lastLocationResult?.isSuccess == true
-        ? 'Live GPS Sector'
-        : ApiConfig.defaultRegionLabel;
+    bool usingDefault = _lastLocationResult?.isSuccess != true;
+    double latitude = usingDefault
+        ? ApiConfig.defaultLatitude
+        : _lastLocationResult!.latitude!;
+    double longitude = usingDefault
+        ? ApiConfig.defaultLongitude
+        : _lastLocationResult!.longitude!;
+    String regionLabel = usingDefault
+        ? ApiConfig.defaultRegionLabel
+        : 'Live GPS Sector';
 
     if (useDeviceLocation) {
       final DeviceLocationResult gps = await captureGpsReading();
-      if (gps.isSuccess) {
+      if (gps.isSuccess && gps.hasValidCoordinates) {
         latitude = gps.latitude!;
         longitude = gps.longitude!;
         regionLabel = 'Live GPS Sector';
+        usingDefault = false;
+      } else {
+        usingDefault = true;
+        latitude = ApiConfig.defaultLatitude;
+        longitude = ApiConfig.defaultLongitude;
+        regionLabel = ApiConfig.defaultRegionLabel;
       }
     }
 
@@ -774,6 +935,8 @@ class GameStateRepository extends ChangeNotifier {
         latitude: latitude,
         longitude: longitude,
         regionLabel: regionLabel,
+        isUsingDefaultLocation: usingDefault,
+        forceRefresh: forceRefresh,
       );
       _weatherError = null;
     } on WeatherApiException catch (error) {
@@ -801,11 +964,11 @@ class GameStateRepository extends ChangeNotifier {
       if (qIndex != -1) {
         final Quest quest = _quests[qIndex];
         final double? distanceMeters = distanceToQuestMeters(quest);
-        final bool withinWaypoint = distanceMeters == null
-            ? true
-            : distanceMeters <= waypointProximityMeters;
+        // Never treat missing/null target coordinates as a verified waypoint hit.
+        final bool withinWaypoint =
+            distanceMeters != null && distanceMeters <= waypointProximityMeters;
         final String distanceText = distanceMeters == null
-            ? ''
+            ? ' • No waypoint coordinates configured'
             : (distanceMeters < 1000
                   ? ' • ${distanceMeters.round()} m from waypoint'
                   : ' • ${(distanceMeters / 1000).toStringAsFixed(1)} km away');
@@ -821,16 +984,21 @@ class GameStateRepository extends ChangeNotifier {
           }
 
           if (obj.status == ObjectiveStatus.inProgress && withinWaypoint) {
+            final bool timerStillRunning = obj.remainingSeconds > 0;
             updatedObjectives[i] = obj.copyWith(
               isGpsVerified: true,
-              status: ObjectiveStatus.completed,
-              progress: 1.0,
-              remainingSeconds: 0,
+              isGpsObjective: true,
+              status: timerStillRunning
+                  ? ObjectiveStatus.inProgress
+                  : ObjectiveStatus.completed,
+              progress: timerStillRunning ? obj.progress : 1.0,
+              remainingSeconds: timerStillRunning ? obj.remainingSeconds : 0,
               subtitle:
                   'GPS Verified (${result.formattedCoordinates}$distanceText)',
             );
             // Unlock the next sequential objective if it was locked.
-            if (i + 1 < updatedObjectives.length &&
+            if (!timerStillRunning &&
+                i + 1 < updatedObjectives.length &&
                 updatedObjectives[i + 1].status == ObjectiveStatus.locked) {
               updatedObjectives[i + 1] = updatedObjectives[i + 1].copyWith(
                 status: ObjectiveStatus.inProgress,
@@ -841,15 +1009,18 @@ class GameStateRepository extends ChangeNotifier {
               !withinWaypoint) {
             updatedObjectives[i] = obj.copyWith(
               isGpsVerified: false,
-              subtitle:
-                  'GPS Logged (${result.formattedCoordinates}$distanceText)',
-            );
-          } else if (obj.status == ObjectiveStatus.completed) {
-            updatedObjectives[i] = obj.copyWith(
-              isGpsVerified: obj.isGpsVerified || withinWaypoint,
-              subtitle: withinWaypoint
-                  ? 'GPS Verified (${result.formattedCoordinates}$distanceText)'
+              isGpsObjective: true,
+              subtitle: distanceMeters == null
+                  ? 'Cannot verify GPS: quest lacks waypoint coordinates'
                   : 'GPS Logged (${result.formattedCoordinates}$distanceText)',
+            );
+          } else if (obj.status == ObjectiveStatus.completed &&
+              withinWaypoint) {
+            updatedObjectives[i] = obj.copyWith(
+              isGpsVerified: true,
+              isGpsObjective: true,
+              subtitle:
+                  'GPS Verified (${result.formattedCoordinates}$distanceText)',
             );
           }
         }
@@ -982,6 +1153,7 @@ class GameStateRepository extends ChangeNotifier {
   /// - Locked or already-completed objectives cannot be modified.
   /// - Journal objectives require an inscribed Chronicle entry.
   /// - Unverified GPS objectives require GPS waypoint verification.
+  /// - Timed objectives can only be advanced by [advanceObjectiveTimer].
   bool updateObjectiveProgress({
     required String questId,
     required String objectiveId,
@@ -998,6 +1170,124 @@ class GameStateRepository extends ChangeNotifier {
     );
   }
 
+  bool startObjectiveTimer({
+    required String questId,
+    required String objectiveId,
+  }) {
+    final int questIndex = _quests.indexWhere(
+      (Quest quest) => quest.id == questId,
+    );
+    if (questIndex == -1) return false;
+    final Quest quest = _quests[questIndex];
+    final int objectiveIndex = quest.objectives.indexWhere(
+      (FieldObjective objective) => objective.id == objectiveId,
+    );
+    if (objectiveIndex == -1) return false;
+    final FieldObjective objective = quest.objectives[objectiveIndex];
+    if (objective.status != ObjectiveStatus.inProgress ||
+        objective.remainingSeconds <= 0 ||
+        (objective.requiresGpsVerification && !objective.isGpsVerified) ||
+        (objective.isJournalObjective && !hasChronicleEntryForQuest(questId))) {
+      return false;
+    }
+
+    _objectiveTimerSessions.putIfAbsent(
+      _objectiveTimerKey(questId, objectiveId),
+      () => _ObjectiveTimerSession(
+        startedAt: _now(),
+        initialRemainingSeconds: objective.remainingSeconds,
+        initialProgress: objective.clampedProgress,
+      ),
+    );
+    return true;
+  }
+
+  bool advanceObjectiveTimer({
+    required String questId,
+    required String objectiveId,
+  }) {
+    final String timerKey = _objectiveTimerKey(questId, objectiveId);
+    final _ObjectiveTimerSession? session = _objectiveTimerSessions[timerKey];
+    if (session == null) return false;
+
+    final int questIndex = _quests.indexWhere(
+      (Quest quest) => quest.id == questId,
+    );
+    if (questIndex == -1) {
+      _objectiveTimerSessions.remove(timerKey);
+      return false;
+    }
+    final Quest quest = _quests[questIndex];
+    final int objectiveIndex = quest.objectives.indexWhere(
+      (FieldObjective objective) => objective.id == objectiveId,
+    );
+    if (objectiveIndex == -1) {
+      _objectiveTimerSessions.remove(timerKey);
+      return false;
+    }
+    final FieldObjective objective = quest.objectives[objectiveIndex];
+    if (objective.status != ObjectiveStatus.inProgress ||
+        objective.remainingSeconds <= 0) {
+      _objectiveTimerSessions.remove(timerKey);
+      return false;
+    }
+
+    final int elapsedSeconds = _now()
+        .difference(session.startedAt)
+        .inSeconds
+        .clamp(0, session.initialRemainingSeconds)
+        .toInt();
+    if (elapsedSeconds == 0) return false;
+
+    final int remainingSeconds =
+        session.initialRemainingSeconds - elapsedSeconds;
+    final double elapsedFraction =
+        elapsedSeconds / session.initialRemainingSeconds;
+    final double progress =
+        (session.initialProgress +
+                (1.0 - session.initialProgress) * elapsedFraction)
+            .clamp(0.0, 1.0)
+            .toDouble();
+    final bool prerequisitesSatisfied =
+        (!objective.requiresGpsVerification || objective.isGpsVerified) &&
+        (!objective.isJournalObjective || hasChronicleEntryForQuest(questId));
+    final ObjectiveStatus nextStatus =
+        remainingSeconds == 0 && prerequisitesSatisfied
+        ? ObjectiveStatus.completed
+        : ObjectiveStatus.inProgress;
+
+    final bool updated = _updateObjectiveProgressInternal(
+      questId: questId,
+      objectiveId: objectiveId,
+      progress: progress,
+      remainingSeconds: remainingSeconds,
+      status: nextStatus,
+      fromTimedTimer: true,
+      fromChronicleEntry:
+          objective.isJournalObjective && hasChronicleEntryForQuest(questId),
+    );
+    if (remainingSeconds == 0) {
+      _objectiveTimerSessions.remove(timerKey);
+    }
+    return updated;
+  }
+
+  bool pauseObjectiveTimer({
+    required String questId,
+    required String objectiveId,
+  }) {
+    final String timerKey = _objectiveTimerKey(questId, objectiveId);
+    final bool updated = advanceObjectiveTimer(
+      questId: questId,
+      objectiveId: objectiveId,
+    );
+    _objectiveTimerSessions.remove(timerKey);
+    return updated;
+  }
+
+  String _objectiveTimerKey(String questId, String objectiveId) =>
+      '$questId::$objectiveId';
+
   bool _updateObjectiveProgressInternal({
     required String questId,
     required String objectiveId,
@@ -1006,6 +1296,7 @@ class GameStateRepository extends ChangeNotifier {
     ObjectiveStatus? status,
     bool fromChronicleEntry = false,
     bool fromGpsVerification = false,
+    bool fromTimedTimer = false,
     bool emitUpdates = true,
   }) {
     final int qIndex = _quests.indexWhere((Quest q) => q.id == questId);
@@ -1024,6 +1315,12 @@ class GameStateRepository extends ChangeNotifier {
     final FieldObjective target = updatedObjectives[objIndex];
     if (target.status == ObjectiveStatus.locked ||
         target.status == ObjectiveStatus.completed) {
+      return false;
+    }
+    if (target.remainingSeconds > 0 && !fromTimedTimer) {
+      return false;
+    }
+    if (fromTimedTimer && remainingSeconds == null) {
       return false;
     }
 
@@ -1072,7 +1369,12 @@ class GameStateRepository extends ChangeNotifier {
     );
     if (emitUpdates) {
       notifyListeners();
-      unawaited(_schedulePersist());
+      if (nextStatus == ObjectiveStatus.completed) {
+        _persistDebounceTimer?.cancel();
+        unawaited(_schedulePersist());
+      } else {
+        _schedulePersistDebounced();
+      }
     }
     return true;
   }
@@ -1096,24 +1398,27 @@ class GameStateRepository extends ChangeNotifier {
     return false;
   }
 
-  /// Completes [questId], awards XP ONLY if the quest is eligible for completion,
-  /// updates player level/streak, advances linked Adventure Map stages, and
-  /// progresses achievement badges atomically.
+  /// Completes [questId], awards XP ONLY if eligible AND not previously recorded
+  /// in [_claimedRewardQuestIds], updates level/calendar-day streak, unlocks
+  /// Adventure Map stages, progresses matching achievement badges, and awards
+  /// badge XP bonuses atomically.
   ///
-  /// Returns the awarded XP amount (`0` if already completed or ineligible).
+  /// Returns total awarded XP (`0` if already claimed or ineligible).
   int completeQuest(String questId) {
     final int qIndex = _quests.indexWhere((Quest q) => q.id == questId);
     if (qIndex == -1) return 0;
 
     final Quest quest = _quests[qIndex];
-    if (!quest.isEligibleForCompletion) {
+    if (_claimedRewardQuestIds.contains(questId) ||
+        !quest.isEligibleForCompletion) {
       return 0;
     }
 
-    final int xpAwarded = quest.xpReward;
+    final int questXp = quest.xpReward;
+    _claimedRewardQuestIds.add(questId);
     _quests[qIndex] = quest.copyWith(isAccepted: true, isCompleted: true);
 
-    _applyXpDelta(xpAwarded, incrementCompletedQuests: true, rubyBonus: 15);
+    _applyXpDelta(questXp, incrementCompletedQuests: true, rubyBonus: 15);
 
     // Update any stage linked to this quest (e.g., Stage 21 -> completed, Stage 22 -> active).
     for (final StageNode stage in List<StageNode>.of(_stages)) {
@@ -1123,12 +1428,19 @@ class GameStateRepository extends ChangeNotifier {
       }
     }
 
-    // Advance locked badge progress once per legitimate quest completion.
-    _advanceLockedBadges();
+    // Advance matching locked badges and award XP bonuses once per newly unlocked badge.
+    final ({List<AchievementBadge> unlocked, int xpBonus}) badgeResult =
+        _advanceLockedBadges(quest.category);
+    _lastUnlockedBadges = badgeResult.unlocked;
+    _lastBadgeXpBonusAwarded = badgeResult.xpBonus;
+    if (badgeResult.xpBonus > 0) {
+      _applyXpDelta(badgeResult.xpBonus);
+    }
 
     notifyListeners();
+    _persistDebounceTimer?.cancel();
     unawaited(_schedulePersist());
-    return xpAwarded;
+    return questXp + badgeResult.xpBonus;
   }
 
   /// Awards [amount] XP to the shared [PlayerProfile], handling level-up overflow.
@@ -1147,6 +1459,27 @@ class GameStateRepository extends ChangeNotifier {
     unawaited(_schedulePersist());
   }
 
+  int _computeNextStreakDays(DateTime now) {
+    final DateTime? previous = _playerProfile.lastQuestCompletedAt;
+    if (previous == null) {
+      return _playerProfile.streakDays <= 0 ? 1 : _playerProfile.streakDays + 1;
+    }
+    final DateTime todayDate = DateTime(now.year, now.month, now.day);
+    final DateTime prevDate = DateTime(
+      previous.year,
+      previous.month,
+      previous.day,
+    );
+    final int dayDiff = todayDate.difference(prevDate).inDays;
+    if (dayDiff <= 0) {
+      return _playerProfile.streakDays;
+    }
+    if (dayDiff == 1) {
+      return _playerProfile.streakDays + 1;
+    }
+    return 1;
+  }
+
   void _applyXpDelta(
     int amount, {
     bool incrementCompletedQuests = false,
@@ -1157,29 +1490,42 @@ class GameStateRepository extends ChangeNotifier {
     int newCurrentXp = _playerProfile.currentXp + amount;
     int newLevel = _playerProfile.level;
     int newRequiredXp = _playerProfile.requiredXp;
-    String newClassTitle = _playerProfile.classTitle;
 
     while (newCurrentXp >= newRequiredXp) {
       newCurrentXp -= newRequiredXp;
       newLevel += 1;
       newRequiredXp += 150;
-      if (newLevel >= 13 && _playerProfile.classTitle == 'Mystic Scout') {
-        newClassTitle = _playerProfile.nextClassTitle;
-      }
     }
 
+    final String canonicalTitle = PlayerProfile.classTitleForLevel(newLevel);
+    final bool wasUsingCanonicalTitle =
+        _playerProfile.classTitle ==
+        PlayerProfile.classTitleForLevel(_playerProfile.level);
+    final String effectiveClassTitle =
+        (newLevel > _playerProfile.level && wasUsingCanonicalTitle)
+        ? canonicalTitle
+        : _playerProfile.classTitle;
+    final ({int minLevel, String title})? nextMilestone = _playerProfile
+        .copyWith(level: newLevel)
+        .nextRankMilestone;
+
+    final DateTime now = _now();
     _playerProfile = _playerProfile.copyWith(
       level: newLevel,
       currentXp: newCurrentXp,
       requiredXp: newRequiredXp,
       totalXp: _playerProfile.totalXp + amount,
-      classTitle: newClassTitle,
+      classTitle: effectiveClassTitle,
+      nextClassTitle: nextMilestone?.title ?? effectiveClassTitle,
       completedQuestsCount: incrementCompletedQuests
           ? _playerProfile.completedQuestsCount + 1
           : _playerProfile.completedQuestsCount,
       streakDays: incrementCompletedQuests
-          ? _playerProfile.streakDays + 1
+          ? _computeNextStreakDays(now)
           : _playerProfile.streakDays,
+      lastQuestCompletedAt: incrementCompletedQuests
+          ? now
+          : _playerProfile.lastQuestCompletedAt,
       rubies: _playerProfile.rubies + rubyBonus,
     );
   }
@@ -1231,39 +1577,61 @@ class GameStateRepository extends ChangeNotifier {
     return true;
   }
 
-  void _advanceLockedBadges() {
-    int unlockedDelta = 0;
+  void _syncBadgeTotals() {
+    final int unlocked = _badges
+        .where((AchievementBadge b) => b.isUnlocked)
+        .length;
+    _playerProfile = _playerProfile.copyWith(
+      unlockedBadgesCount: unlocked,
+      totalBadgesCount: _badges.length,
+    );
+  }
+
+  ({List<AchievementBadge> unlocked, int xpBonus}) _advanceLockedBadges(
+    QuestCategory completedCategory,
+  ) {
+    final List<AchievementBadge> newlyUnlocked = <AchievementBadge>[];
+    int totalBonusXp = 0;
+
     for (int i = 0; i < _badges.length; i++) {
       final AchievementBadge badge = _badges[i];
-      if (!badge.isUnlocked) {
-        final int nextProg = badge.currentProgress + 1;
-        final bool nowUnlocked = nextProg >= badge.targetProgress;
-        if (nowUnlocked) {
-          unlockedDelta += 1;
-        }
-        _badges[i] = badge.copyWith(
-          currentProgress: nextProg > badge.targetProgress
-              ? badge.targetProgress
-              : nextProg,
-          isUnlocked: nowUnlocked,
-          isRecent: nowUnlocked ? true : badge.isRecent,
-        );
+      if (badge.isUnlocked) continue;
+
+      final bool matchesCategory =
+          badge.category == BadgeCategory.mastery ||
+          badge.category == BadgeCategory.recent ||
+          (badge.category == BadgeCategory.mystic &&
+              (completedCategory == QuestCategory.mysticGrove ||
+                  completedCategory == QuestCategory.ancientRuins));
+      if (!matchesCategory) continue;
+
+      final int nextProg = (badge.currentProgress + 1).clamp(
+        0,
+        badge.targetProgress,
+      );
+      final bool nowUnlocked = nextProg >= badge.targetProgress;
+      final AchievementBadge updated = badge.copyWith(
+        currentProgress: nextProg,
+        isUnlocked: nowUnlocked,
+        isRecent: nowUnlocked ? true : badge.isRecent,
+      );
+      _badges[i] = updated;
+
+      if (nowUnlocked && !_awardedBadgeIds.contains(badge.id)) {
+        _awardedBadgeIds.add(badge.id);
+        newlyUnlocked.add(updated);
+        totalBonusXp += badge.xpBonus;
       }
     }
-    if (unlockedDelta > 0) {
-      final int nextUnlocked =
-          (_playerProfile.unlockedBadgesCount + unlockedDelta).clamp(
-            0,
-            _playerProfile.totalBadgesCount,
-          );
-      _playerProfile = _playerProfile.copyWith(
-        unlockedBadgesCount: nextUnlocked,
-      );
-    }
+
+    _syncBadgeTotals();
+    return (unlocked: newlyUnlocked, xpBonus: totalBonusXp);
   }
 
   @override
   void dispose() {
+    _persistDebounceTimer?.cancel();
+    _objectiveTimerSessions.clear();
     if (_ownsWeatherService) {
       _weatherService.dispose();
     }

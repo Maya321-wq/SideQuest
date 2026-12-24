@@ -6,6 +6,7 @@ import 'core/navigation/app_routes.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_typography.dart';
 import 'core/widgets/app_bottom_nav_bar.dart';
+import 'core/widgets/phase3_motion.dart';
 import 'features/discovery/quest_discovery_screen.dart';
 import 'features/journey/hero_journey_screen.dart';
 import 'features/map/adventure_map_screen.dart';
@@ -64,7 +65,7 @@ class _SideQuestAppState extends State<SideQuestApp> {
         } else if (args is String && args.isNotEmpty) {
           questId = args;
         }
-        return MaterialPageRoute<void>(
+        return Phase3Motion.buildPortalRoute<void>(
           settings: settings,
           builder: (BuildContext context) => QuestPortalScreen(
             repository: _repository,

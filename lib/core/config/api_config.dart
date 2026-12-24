@@ -1,26 +1,40 @@
-/// External API configuration for SideQuest.
+/// Centralized external API configuration for SideQuest Phase 3.
 ///
-/// Uses the public Open-Meteo Forecast API (HTTPS, CORS-enabled, no API key
-/// required) with configurable overrides for custom endpoints or headers.
+/// Open-Meteo provides keyless real-time forecast telemetry suitable for
+/// Android, iOS, and Web builds without exposing secrets in client code.
 abstract final class ApiConfig {
-  /// Base HTTPS URL for Open-Meteo weather forecasts.
-  static const String weatherBaseUrl =
-      'https://api.open-meteo.com/v1/forecast';
-
-  /// Request timeout applied to network calls so slow connections fail safely.
+  static const String weatherBaseUrl = 'https://api.open-meteo.com/v1/forecast';
   static const Duration requestTimeout = Duration(seconds: 10);
 
+  /// Cache TTL to prevent redundant network requests during tab switches.
+  static const Duration weatherCacheTtl = Duration(minutes: 10);
+
   /// Fallback coordinates (Mystic Grove / Pacific Northwest temperate forest)
-  /// used when device GPS permission has not been granted yet.
+  /// used only when device GPS permission has not been granted yet.
   static const double defaultLatitude = 47.6062;
   static const double defaultLongitude = -122.3321;
   static const String defaultRegionLabel = 'Mist Lands Outpost';
 
-  /// Builds the forecast request URI for [latitude] and [longitude].
+  /// Validates that [latitude] and [longitude] are finite real-world coordinates.
+  static bool areValidCoordinates(double latitude, double longitude) {
+    return latitude.isFinite &&
+        longitude.isFinite &&
+        latitude >= -90.0 &&
+        latitude <= 90.0 &&
+        longitude >= -180.0 &&
+        longitude <= 180.0;
+  }
+
+  /// Builds the forecast request URI for validated [latitude] and [longitude].
   static Uri buildWeatherUri({
     required double latitude,
     required double longitude,
   }) {
+    if (!areValidCoordinates(latitude, longitude)) {
+      throw ArgumentError(
+        'Invalid weather coordinates ($latitude, $longitude). Expected lat [-90, 90], lng [-180, 180].',
+      );
+    }
     return Uri.parse(weatherBaseUrl).replace(
       queryParameters: <String, String>{
         'latitude': latitude.toStringAsFixed(4),

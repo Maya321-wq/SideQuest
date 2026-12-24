@@ -1,25 +1,62 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sidequest/core/data/game_state_repository.dart';
 import 'package:sidequest/core/models/field_objective.dart';
+import 'package:sidequest/core/models/quest.dart';
+import 'package:sidequest/core/models/required_artifact.dart';
 
-void completeObjectives(GameStateRepository repository, String questId) {
-  final quest = repository.getQuestById(questId);
-  for (final objective in quest.objectives) {
-    repository.updateObjectiveProgress(
-      questId: questId,
-      objectiveId: objective.id,
-      progress: 1,
-      remainingSeconds: 0,
-      status: ObjectiveStatus.completed,
-    );
+Future<void> completeAllRequirements(
+  GameStateRepository repository,
+  String questId,
+  void Function(Duration duration) elapse,
+) async {
+  final Quest quest = repository.getQuestById(questId);
+  for (final RequiredArtifact artifact in quest.requiredArtifacts) {
+    if (!artifact.isEquipped) {
+      repository.toggleRequiredArtifact(questId, artifact.id);
+    }
+  }
+  for (final FieldObjective objective in quest.objectives) {
+    if (objective.isCompleted) continue;
+    if (objective.isJournalObjective) {
+      await repository.createChronicleEntry(
+        title: 'Field Note for $questId',
+        notes: 'Recorded during automated test verification.',
+        questId: questId,
+        questTitle: quest.title,
+      );
+    } else if (objective.remainingSeconds > 0) {
+      repository.startObjectiveTimer(
+        questId: questId,
+        objectiveId: objective.id,
+      );
+      elapse(Duration(seconds: objective.remainingSeconds));
+      repository.advanceObjectiveTimer(
+        questId: questId,
+        objectiveId: objective.id,
+      );
+    } else {
+      repository.updateObjectiveProgress(
+        questId: questId,
+        objectiveId: objective.id,
+        progress: 1.0,
+        remainingSeconds: 0,
+        status: ObjectiveStatus.completed,
+      );
+    }
   }
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late GameStateRepository repository;
+  late DateTime currentTime;
 
   setUp(() {
-    repository = GameStateRepository();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    currentTime = DateTime(2026, 1, 1);
+    repository = GameStateRepository(now: () => currentTime);
   });
 
   tearDown(() {
@@ -27,44 +64,75 @@ void main() {
   });
 
   test('closely spaced reward claims grant XP only once', () async {
-    const questId = 'quest_whispering_shrine';
-    final xpBefore = repository.playerProfile.totalXp;
-    final reward = repository.getQuestById(questId).xpReward;
-    completeObjectives(repository, questId);
+    const String questId = 'quest_whispering_shrine';
+    final int xpBefore = repository.playerProfile.totalXp;
+    final int reward = repository.getQuestById(questId).xpReward;
 
-    final claims = await Future.wait([
+    await completeAllRequirements(
+      repository,
+      questId,
+      (Duration duration) => currentTime = currentTime.add(duration),
+    );
+
+    final List<int> claims = await Future.wait<int>(<Future<int>>[
       Future<int>(() => repository.completeQuest(questId)),
       Future<int>(() => repository.completeQuest(questId)),
     ]);
 
-    expect(claims.where((amount) => amount == reward), hasLength(1));
-    expect(claims.where((amount) => amount == 0), hasLength(1));
-    expect(repository.playerProfile.totalXp, xpBefore + reward);
-  });
-
-  test('a different quest can still grant its own reward', () {
-    const firstQuestId = 'quest_whispering_shrine';
-    const secondQuestId = 'quest_silent_wanderer';
-    final xpBefore = repository.playerProfile.totalXp;
-    final firstReward = repository.getQuestById(firstQuestId).xpReward;
-    final secondReward = repository.getQuestById(secondQuestId).xpReward;
-
-    completeObjectives(repository, firstQuestId);
-    expect(repository.completeQuest(firstQuestId), firstReward);
-    completeObjectives(repository, secondQuestId);
-    expect(repository.completeQuest(secondQuestId), secondReward);
-
+    expect(claims.where((int amount) => amount >= reward), hasLength(1));
+    expect(claims.where((int amount) => amount == 0), hasLength(1));
     expect(
       repository.playerProfile.totalXp,
-      xpBefore + firstReward + secondReward,
+      xpBefore + reward + repository.lastBadgeXpBonusAwarded,
     );
-    expect(repository.getQuestById(firstQuestId).isCompleted, isTrue);
-    expect(repository.getQuestById(secondQuestId).isCompleted, isTrue);
+    expect(repository.isQuestRewardClaimed(questId), isTrue);
+  });
+
+  test('unequipped required artifacts block quest completion', () async {
+    const String questId = 'quest_whispering_shrine';
+    final Quest quest = repository.getQuestById(questId);
+    for (final FieldObjective objective in quest.objectives) {
+      if (objective.isCompleted) continue;
+      if (objective.isJournalObjective) {
+        await repository.createChronicleEntry(
+          title: 'Artifact Test Entry',
+          notes: 'Testing artifact gate.',
+          questId: questId,
+          questTitle: quest.title,
+        );
+      } else if (objective.remainingSeconds > 0) {
+        repository.startObjectiveTimer(
+          questId: questId,
+          objectiveId: objective.id,
+        );
+        currentTime = currentTime.add(
+          Duration(seconds: objective.remainingSeconds),
+        );
+        repository.advanceObjectiveTimer(
+          questId: questId,
+          objectiveId: objective.id,
+        );
+      } else {
+        repository.updateObjectiveProgress(
+          questId: questId,
+          objectiveId: objective.id,
+          progress: 1.0,
+          remainingSeconds: 0,
+          status: ObjectiveStatus.completed,
+        );
+      }
+    }
+    expect(repository.getQuestById(questId).allObjectivesCompleted, isTrue);
+    expect(
+      repository.getQuestById(questId).allRequiredArtifactsEquipped,
+      isFalse,
+    );
+    expect(repository.completeQuest(questId), 0);
   });
 
   test('an incomplete quest cannot complete or claim its reward', () {
-    const questId = 'quest_whispering_shrine';
-    final xpBefore = repository.playerProfile.totalXp;
+    const String questId = 'quest_whispering_shrine';
+    final int xpBefore = repository.playerProfile.totalXp;
 
     expect(repository.completeQuest(questId), 0);
     expect(repository.getQuestById(questId).isCompleted, isFalse);

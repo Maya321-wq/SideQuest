@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
+import '../config/api_config.dart';
 import '../models/device_location_result.dart';
 
 /// Device GPS & runtime permission contract so screens and [GameStateRepository]
 /// can verify proximity and stamp coordinates without hardcoding platform checks.
 abstract class LocationService {
   Future<DeviceLocationResult> getCurrentLocation();
-
   Future<bool> openPermissionSettings();
-
   double distanceBetweenMeters({
     required double startLatitude,
     required double startLongitude,
@@ -20,15 +19,18 @@ abstract class LocationService {
 
 /// Real GPS implementation backed by `package:geolocator`.
 ///
-/// Works on both Android (runtime `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`)
-/// and Chrome (`navigator.geolocation`), handling disabled location services,
-/// denied permissions, and permanently denied permissions gracefully.
+/// Works on Android (runtime `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`),
+/// iOS (`NSLocationWhenInUseUsageDescription`), and Web (`navigator.geolocation`),
+/// handling disabled services, denied/permanently denied permissions, timeouts,
+/// missing/invalid coordinates, and excessively inaccurate fixes.
 class GeolocatorLocationService implements LocationService {
   const GeolocatorLocationService({
     this.timeout = const Duration(seconds: 12),
+    this.maxAcceptableAccuracyMeters = 150.0,
   });
 
   final Duration timeout;
+  final double maxAcceptableAccuracyMeters;
 
   @override
   Future<DeviceLocationResult> getCurrentLocation() async {
@@ -66,22 +68,30 @@ class GeolocatorLocationService implements LocationService {
 
       final Position position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
+          accuracy: LocationAccuracy.high,
         ),
       ).timeout(timeout);
 
-      final bool validCoordinates = position.latitude.isFinite &&
-          position.longitude.isFinite &&
-          position.latitude >= -90.0 &&
-          position.latitude <= 90.0 &&
-          position.longitude >= -180.0 &&
-          position.longitude <= 180.0;
-
-      if (!validCoordinates) {
+      if (!ApiConfig.areValidCoordinates(
+        position.latitude,
+        position.longitude,
+      )) {
         return const DeviceLocationResult(
           status: DeviceLocationStatus.error,
           message:
               'Received invalid GPS coordinates from device sensor. Please try again.',
+        );
+      }
+
+      if (!position.accuracy.isFinite ||
+          position.accuracy < 0 ||
+          position.accuracy > maxAcceptableAccuracyMeters) {
+        return DeviceLocationResult(
+          status: DeviceLocationStatus.error,
+          message:
+              'GPS accuracy (±${position.accuracy.isFinite ? position.accuracy.round() : "?"} m) is too coarse to verify a waypoint. Move outdoors and retry.',
+          accuracyMeters: position.accuracy.isFinite ? position.accuracy : null,
+          capturedAt: position.timestamp,
         );
       }
 
