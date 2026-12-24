@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/data/game_state_repository.dart';
 import '../../core/models/chronicle_entry.dart';
 import '../../core/models/device_location_result.dart';
@@ -27,7 +29,7 @@ import 'widgets/objective_item.dart';
 /// - "Active Discovery Node #08" + "GPS Synchronized" pill + main title.
 /// - 2×2 Bento Metrics Grid using [MetricCard].
 /// - Mission Briefing card with "Scout Note #44" and optimal period note.
-/// - Interactive Field Objectives checklist with simulated timer progression.
+/// - Interactive Field Objectives checklist with elapsed-time timer progression.
 /// - Required Artifacts horizontal rail (`Equipped 2/2`).
 /// - Sticky bottom bar with "Save" button and "ENTER PORTAL" CTA that simulates
 ///   field completion, awards XP only when eligible, and presents the
@@ -48,29 +50,38 @@ class QuestPortalScreen extends StatefulWidget {
 
 class _QuestPortalScreenState extends State<QuestPortalScreen> {
   Timer? _simulationTimer;
+  String? _activeTimerObjectiveId;
   bool _isSimulatingTimer = false;
 
   @override
   void dispose() {
     _simulationTimer?.cancel();
+    final String? objectiveId = _activeTimerObjectiveId;
+    if (objectiveId != null) {
+      widget.repository.pauseObjectiveTimer(
+        questId: widget.questId,
+        objectiveId: objectiveId,
+      );
+    }
     super.dispose();
   }
 
   void _toggleTimerSimulation(Quest quest) {
     if (_isSimulatingTimer) {
-      _simulationTimer?.cancel();
-      setState(() => _isSimulatingTimer = false);
+      _stopTimerSimulation();
       return;
     }
 
-    // Find an active in-progress timed/observation objective (never bypass journal/GPS steps)
+    // Find an active timed objective without bypassing journal/GPS requirements.
     final FieldObjective? activeObjective = quest.objectives
         .cast<FieldObjective?>()
         .firstWhere(
           (FieldObjective? o) =>
               o != null &&
               o.status == ObjectiveStatus.inProgress &&
-              !o.isJournalObjective &&
+              o.remainingSeconds > 0 &&
+              (!o.isJournalObjective ||
+                  widget.repository.hasChronicleEntryForQuest(quest.id)) &&
               (!o.requiresGpsVerification || o.isGpsVerified),
           orElse: () => null,
         );
@@ -84,78 +95,85 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
             orElse: () => null,
           );
       if (currentStep != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              currentStep.isJournalObjective
-                  ? 'Inscribe a Field Journal entry to complete "${currentStep.title}".'
-                  : 'Sync device GPS at the waypoint to complete "${currentStep.title}".',
-            ),
-          ),
-        );
+        final String message =
+            currentStep.isJournalObjective &&
+                !widget.repository.hasChronicleEntryForQuest(quest.id)
+            ? 'Inscribe a Field Journal entry to complete "${currentStep.title}".'
+            : currentStep.requiresGpsVerification && !currentStep.isGpsVerified
+            ? 'Sync device GPS at the waypoint to complete "${currentStep.title}".'
+            : 'There is no timed objective available to start.';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
       return;
     }
 
+    if (!widget.repository.startObjectiveTimer(
+      questId: quest.id,
+      objectiveId: activeObjective.id,
+    )) {
+      return;
+    }
+    _activeTimerObjectiveId = activeObjective.id;
     setState(() => _isSimulatingTimer = true);
-    _simulationTimer = Timer.periodic(
-      const Duration(milliseconds: 600),
-      (Timer timer) {
-        if (!mounted) {
-          timer.cancel();
-          return;
-        }
-        final Quest latestQuest =
-            widget.repository.getQuestById(widget.questId);
-        final FieldObjective? currentObj = latestQuest.objectives
-            .cast<FieldObjective?>()
-            .firstWhere(
-              (FieldObjective? o) =>
-                  o != null && o.id == activeObjective.id,
-              orElse: () => null,
-            );
+    _simulationTimer = Timer.periodic(const Duration(seconds: 1), (
+      Timer timer,
+    ) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      widget.repository.advanceObjectiveTimer(
+        questId: widget.questId,
+        objectiveId: activeObjective.id,
+      );
+      final Quest latestQuest = widget.repository.getQuestById(widget.questId);
+      final FieldObjective currentObj = latestQuest.objectives.firstWhere(
+        (FieldObjective objective) => objective.id == activeObjective.id,
+      );
 
-        if (currentObj == null || currentObj.isCompleted) {
-          timer.cancel();
-          setState(() => _isSimulatingTimer = false);
-          return;
-        }
+      if (currentObj.isCompleted || currentObj.remainingSeconds == 0) {
+        timer.cancel();
+        _activeTimerObjectiveId = null;
+        setState(() => _isSimulatingTimer = false);
+      }
+    });
+  }
 
-        final double nextProgress =
-            (currentObj.progress + 0.12).clamp(0.0, 1.0);
-        final int nextSeconds = (currentObj.remainingSeconds - 60).clamp(0, 3600);
-
-        widget.repository.updateObjectiveProgress(
-          questId: widget.questId,
-          objectiveId: currentObj.id,
-          progress: nextProgress,
-          remainingSeconds: nextSeconds,
-        );
-
-        if (nextProgress >= 1.0) {
-          timer.cancel();
-          setState(() => _isSimulatingTimer = false);
-        }
-      },
-    );
+  void _stopTimerSimulation() {
+    _simulationTimer?.cancel();
+    final String? objectiveId = _activeTimerObjectiveId;
+    _activeTimerObjectiveId = null;
+    if (objectiveId != null) {
+      widget.repository.pauseObjectiveTimer(
+        questId: widget.questId,
+        objectiveId: objectiveId,
+      );
+    }
+    if (_isSimulatingTimer && mounted) {
+      setState(() => _isSimulatingTimer = false);
+    } else {
+      _isSimulatingTimer = false;
+    }
   }
 
   Future<void> _handleGpsCheckIn(BuildContext context, Quest quest) async {
-    final DeviceLocationResult result =
-        await widget.repository.captureGpsReading(
-      verifyQuestId: quest.id,
-      refreshWeatherWithGps: true,
-    );
+    final DeviceLocationResult result = await widget.repository
+        .captureGpsReading(
+          verifyQuestId: quest.id,
+          refreshWeatherWithGps: true,
+        );
     if (!context.mounted) return;
     if (result.isSuccess) {
       final Quest updatedQuest = widget.repository.getQuestById(quest.id);
-      final double? distMeters =
-          widget.repository.distanceToQuestMeters(updatedQuest);
+      final double? distMeters = widget.repository.distanceToQuestMeters(
+        updatedQuest,
+      );
       final String distanceNote = distMeters == null
           ? ''
           : (distMeters <= GameStateRepository.waypointProximityMeters
-              ? ' • Within waypoint (${distMeters.round()} m)'
-              : ' • ${widget.repository.formatDistanceToQuest(updatedQuest)}');
+                ? ' • Within waypoint (${distMeters.round()} m)'
+                : ' • ${widget.repository.formatDistanceToQuest(updatedQuest)}');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -199,8 +217,7 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
   }
 
   Future<void> _handleEnterPortal(BuildContext context, Quest quest) async {
-    _simulationTimer?.cancel();
-    setState(() => _isSimulatingTimer = false);
+    _stopTimerSimulation();
 
     if (quest.isCompleted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -263,7 +280,8 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
             ),
           );
         } else {
-          final String nextTitle = nextObjective?.title ?? 'Remaining objectives';
+          final String nextTitle =
+              nextObjective?.title ?? 'Remaining objectives';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppColors.elevatedSurface,
@@ -279,8 +297,32 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
       return;
     }
 
+    // Enforce required artifact loadout before claiming quest rewards.
+    if (!quest.allRequiredArtifactsEquipped) {
+      if (context.mounted) {
+        final String missing = quest.missingArtifacts
+            .map((a) => a.name)
+            .join(', ');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.elevatedSurface,
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              'Equip required artifact${quest.missingArtifacts.length == 1 ? '' : 's'} first: $missing',
+              style: AppTypography.label,
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     final int awardedXp = widget.repository.completeQuest(quest.id);
     if (awardedXp > 0 && context.mounted) {
+      final int badgeBonus = widget.repository.lastBadgeXpBonusAwarded;
+      final String rewardSummary = badgeBonus > 0
+          ? '${quest.bonusReward} · +$badgeBonus Badge Bonus XP'
+          : quest.bonusReward;
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -288,7 +330,7 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
           return _QuestCompleteCelebrationDialog(
             questTitle: quest.title,
             xpAwarded: awardedXp,
-            bonusReward: quest.bonusReward,
+            bonusReward: rewardSummary,
             onAwesome: () {
               Navigator.of(dialogContext).pop();
             },
@@ -409,15 +451,17 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                                       borderRadius:
                                           AppDecorations.borderRadiusPill,
                                       border: Border.all(
-                                        color: AppColors.mintAccent
-                                            .withValues(alpha: 0.28),
+                                        color: AppColors.mintAccent.withValues(
+                                          alpha: 0.28,
+                                        ),
                                       ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: <Widget>[
                                         if (widget
-                                            .repository.isFetchingLocation)
+                                            .repository
+                                            .isFetchingLocation)
                                           const Padding(
                                             padding: EdgeInsets.only(right: 5),
                                             child: SizedBox(
@@ -440,25 +484,28 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                                           ),
                                         Flexible(
                                           child: Text(
-                                            widget.repository.lastLocationResult
+                                            widget
+                                                        .repository
+                                                        .lastLocationResult
                                                         ?.isSuccess ==
                                                     true
                                                 ? (widget.repository
-                                                            .distanceToQuestMeters(
-                                                                quest) !=
-                                                        null
-                                                    ? 'GPS • ${widget.repository.formatDistanceToQuest(quest)}'
-                                                    : 'GPS: ${widget.repository.lastLocationResult!.formattedCoordinates}')
+                                                              .distanceToQuestMeters(
+                                                                quest,
+                                                              ) !=
+                                                          null
+                                                      ? 'GPS • ${widget.repository.formatDistanceToQuest(quest)}'
+                                                      : 'GPS: ${widget.repository.lastLocationResult!.formattedCoordinates}')
                                                 : (quest.isGpsSynchronized
-                                                    ? 'Verify Live GPS'
-                                                    : 'Sync Device GPS'),
+                                                      ? 'Verify Live GPS'
+                                                      : 'Sync Device GPS'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style:
-                                                AppTypography.labelSm.copyWith(
-                                              color: AppColors.mintAccent,
-                                              fontWeight: FontWeight.w700,
-                                            ),
+                                            style: AppTypography.labelSm
+                                                .copyWith(
+                                                  color: AppColors.mintAccent,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
                                           ),
                                         ),
                                       ],
@@ -565,11 +612,11 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                                           const SizedBox(width: 8),
                                           Text(
                                             'Mission Briefing',
-                                            style:
-                                                AppTypography.heading.copyWith(
-                                              color: AppColors.onSurface,
-                                              fontWeight: FontWeight.w700,
-                                            ),
+                                            style: AppTypography.heading
+                                                .copyWith(
+                                                  color: AppColors.onSurface,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
                                           ),
                                         ],
                                       ),
@@ -681,7 +728,7 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                                       label: Text(
                                         _isSimulatingTimer
                                             ? 'Pause'
-                                            : 'Simulate Timer',
+                                            : 'Start Timer',
                                         style: AppTypography.labelSm.copyWith(
                                           color: AppColors.purpleSoft,
                                           fontWeight: FontWeight.w700,
@@ -701,50 +748,51 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                             ],
                           ),
                           const SizedBox(height: 10),
-                          ...quest.objectives.map(
-                            (FieldObjective obj) {
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 10.0),
-                                child: ObjectiveItem(
-                                  key: Key('objective-${obj.id}'),
-                                  objective: obj,
-                                  onTap: obj.status == ObjectiveStatus.locked
-                                      ? null
-                                      : () {
-                                          if (obj.isJournalObjective &&
-                                              !obj.isCompleted) {
-                                            _handleInscribeChronicle(
-                                              context,
-                                              quest,
-                                            );
-                                            return;
+                          ...quest.objectives.map((FieldObjective obj) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10.0),
+                              child: ObjectiveItem(
+                                key: Key('objective-${obj.id}'),
+                                objective: obj,
+                                onTap: obj.status == ObjectiveStatus.locked
+                                    ? null
+                                    : () {
+                                        if (obj.isJournalObjective &&
+                                            !obj.isCompleted) {
+                                          _handleInscribeChronicle(
+                                            context,
+                                            quest,
+                                          );
+                                          return;
+                                        }
+                                        if (obj.requiresGpsVerification &&
+                                            !obj.isGpsVerified &&
+                                            !obj.isCompleted) {
+                                          _handleGpsCheckIn(context, quest);
+                                          return;
+                                        }
+                                        if (obj.remainingSeconds > 0) {
+                                          _toggleTimerSimulation(quest);
+                                          return;
+                                        }
+                                        if (!obj.isCompleted) {
+                                          if (_isSimulatingTimer) {
+                                            _stopTimerSimulation();
                                           }
-                                          if (obj.requiresGpsVerification &&
-                                              !obj.isGpsVerified &&
-                                              !obj.isCompleted) {
-                                            _handleGpsCheckIn(context, quest);
-                                            return;
-                                          }
-                                          if (!obj.isCompleted) {
-                                            if (_isSimulatingTimer) {
-                                              _simulationTimer?.cancel();
-                                              setState(() =>
-                                                  _isSimulatingTimer = false);
-                                            }
-                                            widget.repository
-                                                .updateObjectiveProgress(
-                                              questId: quest.id,
-                                              objectiveId: obj.id,
-                                              progress: 1.0,
-                                              remainingSeconds: 0,
-                                              status: ObjectiveStatus.completed,
-                                            );
-                                          }
-                                        },
-                                ),
-                              );
-                            },
-                          ),
+                                          widget.repository
+                                              .updateObjectiveProgress(
+                                                questId: quest.id,
+                                                objectiveId: obj.id,
+                                                progress: 1.0,
+                                                remainingSeconds: 0,
+                                                status:
+                                                    ObjectiveStatus.completed,
+                                              );
+                                        }
+                                      },
+                              ),
+                            );
+                          }),
                           Align(
                             alignment: Alignment.centerLeft,
                             child: TextButton.icon(
@@ -798,17 +846,18 @@ class _QuestPortalScreenState extends State<QuestPortalScreen> {
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
-                              children: quest.requiredArtifacts
-                                  .map((RequiredArtifact artifact) {
+                              children: quest.requiredArtifacts.map((
+                                RequiredArtifact artifact,
+                              ) {
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 10.0),
                                   child: ArtifactTile(
                                     artifact: artifact,
                                     onTap: () => widget.repository
                                         .toggleRequiredArtifact(
-                                      quest.id,
-                                      artifact.id,
-                                    ),
+                                          quest.id,
+                                          artifact.id,
+                                        ),
                                   ),
                                 );
                               }).toList(),
@@ -960,10 +1009,7 @@ class _PortalTopAppBar extends StatelessWidget {
 }
 
 class _PortalHeroBanner extends StatelessWidget {
-  const _PortalHeroBanner({
-    required this.quest,
-    required this.onCompassTap,
-  });
+  const _PortalHeroBanner({required this.quest, required this.onCompassTap});
 
   final Quest quest;
   final VoidCallback onCompassTap;
@@ -1155,9 +1201,7 @@ class _WhisperingShrineArtwork extends StatelessWidget {
           ],
         ),
       ),
-      child: CustomPaint(
-        painter: _RunicShrineArchPainter(),
-      ),
+      child: CustomPaint(painter: _RunicShrineArchPainter()),
     );
   }
 }
@@ -1169,15 +1213,16 @@ class _RunicShrineArchPainter extends CustomPainter {
 
     // Central emerald/cyan shrine portal glow
     final Paint portalGlow = Paint()
-      ..shader = RadialGradient(
-        colors: <Color>[
-          AppColors.mintAccent.withValues(alpha: 0.42),
-          AppColors.emeraldSuccess.withValues(alpha: 0.16),
-          Colors.transparent,
-        ],
-      ).createShader(
-        Rect.fromCircle(center: archCenter, radius: size.width * 0.35),
-      );
+      ..shader =
+          RadialGradient(
+            colors: <Color>[
+              AppColors.mintAccent.withValues(alpha: 0.42),
+              AppColors.emeraldSuccess.withValues(alpha: 0.16),
+              Colors.transparent,
+            ],
+          ).createShader(
+            Rect.fromCircle(center: archCenter, radius: size.width * 0.35),
+          );
     canvas.drawCircle(archCenter, size.width * 0.35, portalGlow);
 
     // Stone archway silhouette
@@ -1306,8 +1351,8 @@ class _PortalBottomActionBar extends StatelessWidget {
               label: quest.isCompleted
                   ? 'PORTAL CONQUERED'
                   : (quest.allObjectivesCompleted
-                      ? 'CLAIM +${quest.xpReward} XP'
-                      : 'ENTER PORTAL'),
+                        ? 'CLAIM +${quest.xpReward} XP'
+                        : 'ENTER PORTAL'),
               onPressed: onEnterPortal,
             ),
           ),
@@ -1361,10 +1406,7 @@ class _QuestCompleteCelebrationDialog extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: AppColors.amberAccent.withValues(alpha: 0.18),
-                border: Border.all(
-                  color: AppColors.amberAccent,
-                  width: 2.0,
-                ),
+                border: Border.all(color: AppColors.amberAccent, width: 2.0),
                 boxShadow: AppDecorations.goldGlow(opacity: 0.45, blur: 20),
               ),
               child: const Icon(
@@ -1376,10 +1418,7 @@ class _QuestCompleteCelebrationDialog extends StatelessWidget {
             const SizedBox(height: 12),
             // Ribbon Banner
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 18,
-                vertical: 6,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
               decoration: BoxDecoration(
                 color: AppColors.purpleAccent.withValues(alpha: 0.45),
                 borderRadius: AppDecorations.borderRadiusPill,
@@ -1421,9 +1460,7 @@ class _QuestCompleteCelebrationDialog extends StatelessWidget {
             Text(
               'Streak increased • $bonusReward',
               textAlign: TextAlign.center,
-              style: AppTypography.label.copyWith(
-                color: AppColors.mintAccent,
-              ),
+              style: AppTypography.label.copyWith(color: AppColors.mintAccent),
             ),
             const SizedBox(height: 22),
             // Hero Fox Victory Emblem Pod
@@ -1449,10 +1486,7 @@ class _QuestCompleteCelebrationDialog extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 24),
-            AppButton(
-              label: 'Awesome!',
-              onPressed: onAwesome,
-            ),
+            AppButton(label: 'Awesome!', onPressed: onAwesome),
           ],
         ),
       ),

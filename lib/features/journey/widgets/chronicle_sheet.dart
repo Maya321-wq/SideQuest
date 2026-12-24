@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+
 import '../../../core/data/game_state_repository.dart';
 import '../../../core/models/chronicle_entry.dart';
+import '../../../core/services/local_storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_decorations.dart';
 import '../../../core/theme/app_typography.dart';
@@ -11,10 +13,7 @@ import '../../shared/chronicle_form_sheet.dart';
 /// Persisted Field Journal & Hero's Chronicle viewer supporting Create, Read,
 /// Update, and Delete operations on [ChronicleEntry] records.
 class ChronicleSheet extends StatelessWidget {
-  const ChronicleSheet({
-    super.key,
-    required this.repository,
-  });
+  const ChronicleSheet({super.key, required this.repository});
 
   final GameStateRepository repository;
 
@@ -26,9 +25,8 @@ class ChronicleSheet extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (BuildContext sheetContext) => ChronicleSheet(
-        repository: repository,
-      ),
+      builder: (BuildContext sheetContext) =>
+          ChronicleSheet(repository: repository),
     );
   }
 
@@ -117,9 +115,9 @@ class ChronicleSheet extends StatelessWidget {
                             onPressed: () async {
                               final ChronicleEntry? created =
                                   await ChronicleFormSheet.show(
-                                context,
-                                repository: repository,
-                              );
+                                    context,
+                                    repository: repository,
+                                  );
                               if (created != null && context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -186,8 +184,9 @@ class ChronicleSheet extends StatelessWidget {
                                   color: AppColors.surfaceContainer,
                                   borderRadius: AppDecorations.borderRadiusMd,
                                   border: Border.all(
-                                    color: AppColors.outlineVariant
-                                        .withValues(alpha: 0.42),
+                                    color: AppColors.outlineVariant.withValues(
+                                      alpha: 0.42,
+                                    ),
                                   ),
                                 ),
                                 child: Column(
@@ -205,16 +204,17 @@ class ChronicleSheet extends StatelessWidget {
                                               Row(
                                                 children: <Widget>[
                                                   Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 7,
-                                                      vertical: 2,
-                                                    ),
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 7,
+                                                          vertical: 2,
+                                                        ),
                                                     decoration: BoxDecoration(
                                                       color: AppColors
                                                           .purpleContainer
                                                           .withValues(
-                                                              alpha: 0.45),
+                                                            alpha: 0.45,
+                                                          ),
                                                       borderRadius:
                                                           AppDecorations
                                                               .borderRadiusPill,
@@ -224,20 +224,21 @@ class ChronicleSheet extends StatelessWidget {
                                                       style: AppTypography
                                                           .labelSm
                                                           .copyWith(
-                                                        color:
-                                                            AppColors.purpleSoft,
-                                                      ),
+                                                            color: AppColors
+                                                                .purpleSoft,
+                                                          ),
                                                     ),
                                                   ),
                                                   const SizedBox(width: 8),
                                                   Text(
                                                     _formatDate(
-                                                        entry.updatedAt),
+                                                      entry.updatedAt,
+                                                    ),
                                                     style: AppTypography.labelSm
                                                         .copyWith(
-                                                      color: AppColors
-                                                          .secondaryText,
-                                                    ),
+                                                          color: AppColors
+                                                              .secondaryText,
+                                                        ),
                                                   ),
                                                 ],
                                               ),
@@ -246,8 +247,9 @@ class ChronicleSheet extends StatelessWidget {
                                                 entry.title,
                                                 style: AppTypography.cardTitle
                                                     .copyWith(
-                                                  color: AppColors.onSurface,
-                                                ),
+                                                      color:
+                                                          AppColors.onSurface,
+                                                    ),
                                               ),
                                             ],
                                           ),
@@ -262,14 +264,15 @@ class ChronicleSheet extends StatelessWidget {
                                           onPressed: () async {
                                             final ChronicleEntry? updated =
                                                 await ChronicleFormSheet.show(
-                                              context,
-                                              repository: repository,
-                                              existingEntry: entry,
-                                            );
+                                                  context,
+                                                  repository: repository,
+                                                  existingEntry: entry,
+                                                );
                                             if (updated != null &&
                                                 context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
                                                 const SnackBar(
                                                   content: Text(
                                                     'Chronicle entry updated.',
@@ -287,14 +290,34 @@ class ChronicleSheet extends StatelessWidget {
                                             color: AppColors.errorSoft,
                                           ),
                                           onPressed: () async {
-                                            await repository
-                                                .deleteChronicleEntry(entry.id);
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
+                                            try {
+                                              final bool deleted =
+                                                  await repository
+                                                      .deleteChronicleEntry(
+                                                        entry.id,
+                                                      );
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
                                                 SnackBar(
                                                   content: Text(
-                                                    'Removed "${entry.title}" from Chronicle.',
+                                                    deleted
+                                                        ? 'Removed "${entry.title}" from Chronicle.'
+                                                        : '"${entry.title}" is no longer in the Chronicle.',
+                                                  ),
+                                                ),
+                                              );
+                                            } on StorageException catch (
+                                              error
+                                            ) {
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Could not remove "${entry.title}" from Chronicle: ${error.message}',
                                                   ),
                                                 ),
                                               );
@@ -322,16 +345,17 @@ class ChronicleSheet extends StatelessWidget {
                                               'Quest: ${entry.questTitle}',
                                               style: AppTypography.labelSm
                                                   .copyWith(
-                                                color: AppColors.amberAccent,
-                                              ),
+                                                    color:
+                                                        AppColors.amberAccent,
+                                                  ),
                                             ),
                                           if (entry.hasCoordinates)
                                             Text(
                                               'GPS: ${entry.formattedCoordinates}',
                                               style: AppTypography.labelSm
                                                   .copyWith(
-                                                color: AppColors.mintAccent,
-                                              ),
+                                                    color: AppColors.mintAccent,
+                                                  ),
                                             ),
                                         ],
                                       ),

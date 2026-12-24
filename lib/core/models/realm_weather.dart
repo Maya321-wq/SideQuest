@@ -13,6 +13,7 @@ class RealmWeather {
     required this.longitude,
     required this.regionLabel,
     required this.fetchedAt,
+    this.isUsingDefaultLocation = false,
   });
 
   final double temperatureCelsius;
@@ -24,9 +25,18 @@ class RealmWeather {
   final String regionLabel;
   final DateTime fetchedAt;
 
+  /// True when weather was requested with fallback default coordinates
+  /// instead of a live verified device GPS reading.
+  final bool isUsingDefaultLocation;
+
   String get formattedTemperature => '${temperatureCelsius.round()}°C';
 
   String get formattedWind => '${windSpeedKmh.round()} km/h';
+
+  bool isFresh(Duration maxAge, {DateTime? now}) {
+    final DateTime reference = now ?? DateTime.now();
+    return reference.difference(fetchedAt) < maxAge;
+  }
 
   /// Real meteorological condition label mapped from WMO weather codes.
   String get conditionTitle {
@@ -96,17 +106,20 @@ class RealmWeather {
 
   /// Parses an Open-Meteo `/v1/forecast` JSON response payload.
   ///
-  /// Throws [FormatException] when required fields are missing or invalid.
+  /// Throws [FormatException] when required fields or valid coordinates are missing.
+  /// Never silently falls back to `(0.0, 0.0)` Null Island.
   factory RealmWeather.fromOpenMeteoJson(
     Map<String, dynamic> json, {
     required String regionLabel,
+    double? requestedLatitude,
+    double? requestedLongitude,
+    bool isUsingDefaultLocation = false,
     DateTime? fetchedAt,
   }) {
     final Object? currentRaw = json['current'];
     if (currentRaw is! Map) {
       throw const FormatException('Missing "current" weather payload.');
     }
-
     final Object? temp = currentRaw['temperature_2m'];
     final Object? wind = currentRaw['wind_speed_10m'];
     final Object? code = currentRaw['weather_code'];
@@ -125,14 +138,34 @@ class RealmWeather {
       );
     }
 
+    final bool responseHasValidCoords = latRaw is num &&
+        lngRaw is num &&
+        latRaw.isFinite &&
+        lngRaw.isFinite &&
+        latRaw >= -90 &&
+        latRaw <= 90 &&
+        lngRaw >= -180 &&
+        lngRaw <= 180;
+
+    final bool requestHasValidCoords = requestedLatitude != null &&
+        requestedLongitude != null &&
+        requestedLatitude.isFinite &&
+        requestedLongitude.isFinite &&
+        requestedLatitude >= -90 &&
+        requestedLatitude <= 90 &&
+        requestedLongitude >= -180 &&
+        requestedLongitude <= 180;
+
+    if (!responseHasValidCoords && !requestHasValidCoords) {
+      throw const FormatException(
+        'Missing valid geographic coordinates in weather response.',
+      );
+    }
+
     final double safeLat =
-        (latRaw is num && latRaw.isFinite && latRaw >= -90 && latRaw <= 90)
-            ? latRaw.toDouble()
-            : 0.0;
+        responseHasValidCoords ? latRaw.toDouble() : requestedLatitude!;
     final double safeLng =
-        (lngRaw is num && lngRaw.isFinite && lngRaw >= -180 && lngRaw <= 180)
-            ? lngRaw.toDouble()
-            : 0.0;
+        responseHasValidCoords ? lngRaw.toDouble() : requestedLongitude!;
 
     return RealmWeather(
       temperatureCelsius: temp.toDouble(),
@@ -143,6 +176,7 @@ class RealmWeather {
       longitude: safeLng,
       regionLabel: regionLabel,
       fetchedAt: fetchedAt ?? DateTime.now(),
+      isUsingDefaultLocation: isUsingDefaultLocation,
     );
   }
 }

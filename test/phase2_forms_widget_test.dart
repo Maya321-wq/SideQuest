@@ -3,10 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:sidequest/core/data/game_state_repository.dart';
+import 'package:sidequest/core/models/field_objective.dart';
 import 'package:sidequest/core/navigation/app_routes.dart';
 import 'package:sidequest/core/services/local_storage_service.dart';
 import 'package:sidequest/core/theme/app_colors.dart';
+import 'package:sidequest/core/models/quest.dart';
 import 'package:sidequest/features/discovery/widgets/quest_form_sheet.dart';
+import 'package:sidequest/features/discovery/quest_discovery_screen.dart';
+import 'package:sidequest/features/discovery/widgets/quest_card.dart';
+import 'package:sidequest/features/journey/widgets/chronicle_sheet.dart';
 import 'package:sidequest/features/journey/widgets/hero_profile_form_sheet.dart';
 import 'package:sidequest/features/portal/quest_portal_screen.dart';
 import 'package:sidequest/features/shared/chronicle_form_sheet.dart';
@@ -37,23 +42,33 @@ class _FailingStorageService implements LocalStorageService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Future<GameStateRepository> createTestRepository() async {
+  Future<GameStateRepository> createTestRepository({
+    DateTime Function()? now,
+  }) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final GameStateRepository repo = GameStateRepository(
       storageService: SharedPreferencesLocalStorageService(preferences: prefs),
+      now: now,
     );
     await repo.initialize(fetchWeather: false);
     return repo;
   }
 
   Future<(GameStateRepository, _FailingStorageService)>
-  createFailingTestRepository() async {
+  createTestRepositoryWithStorage() async {
     final _FailingStorageService storage = _FailingStorageService();
     final GameStateRepository repo = GameStateRepository(
       storageService: storage,
     );
     await repo.initialize(fetchWeather: false);
+    return (repo, storage);
+  }
+
+  Future<(GameStateRepository, _FailingStorageService)>
+  createFailingTestRepository() async {
+    final (GameStateRepository repo, _FailingStorageService storage) =
+        await createTestRepositoryWithStorage();
     storage.failNextSave = true;
     return (repo, storage);
   }
@@ -361,7 +376,10 @@ void main() {
   testWidgets(
     'QuestPortalScreen enforces sequential objectives and blocks premature ENTER PORTAL bypass',
     (WidgetTester tester) async {
-      final GameStateRepository repo = await createTestRepository();
+      DateTime currentTime = DateTime(2026, 1, 1);
+      final GameStateRepository repo = await createTestRepository(
+        now: () => currentTime,
+      );
       addTearDown(repo.dispose);
       final int initialXp = repo.playerProfile.totalXp;
 
@@ -417,6 +435,17 @@ void main() {
       await tester.tap(timedObjective);
       await tester.pump(const Duration(milliseconds: 100));
       expect(
+        repo.getQuestById('quest_whispering_shrine').objectives[1].status,
+        ObjectiveStatus.inProgress,
+      );
+      currentTime = currentTime.add(const Duration(seconds: 320));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        repo.getQuestById('quest_whispering_shrine').objectives[1].status,
+        ObjectiveStatus.completed,
+      );
+      expect(
         repo.getQuestById('quest_whispering_shrine').objectives[2].status.name,
         'inProgress',
       );
@@ -429,6 +458,9 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
 
+      repo.toggleRequiredArtifact('quest_whispering_shrine', 'req_parchment');
+      await tester.pump(const Duration(milliseconds: 100));
+
       expect(find.text('CLAIM +350 XP'), findsOneWidget);
       await tester.ensureVisible(enterPortalButton);
       await tester.tap(enterPortalButton);
@@ -436,6 +468,108 @@ void main() {
 
       expect(find.text('Quest Complete'), findsOneWidget);
       expect(repo.playerProfile.totalXp, initialXp + 350);
+    },
+  );
+
+  testWidgets(
+    'quest deletion shows persistence failure and restores the quest',
+    (WidgetTester tester) async {
+      final (GameStateRepository repo, _FailingStorageService storage) =
+          await createTestRepositoryWithStorage();
+      addTearDown(repo.dispose);
+      final Quest quest = await repo.createQuest(
+        title: 'Delete Failure Quest',
+        locationName: 'Cedar Overlook',
+        description: 'A quest used to verify deletion rollback.',
+        durationMinutes: 20,
+        xpReward: 100,
+        bonusReward: 'Test Seal',
+        category: QuestCategory.wilderness,
+        difficulty: QuestDifficulty.moderate,
+        primaryObjectiveTitle: 'Walk to the overlook',
+      );
+      storage.failNextSave = true;
+
+      await tester.pumpWidget(
+        wrapSheet(QuestDiscoveryScreen(repository: repo, activeOnly: true)),
+      );
+      final Finder discoveryList = find
+          .descendant(
+            of: find.byType(QuestDiscoveryScreen),
+            matching: find.byType(ListView),
+          )
+          .first;
+      final Finder discoveryScrollable = find
+          .descendant(of: discoveryList, matching: find.byType(Scrollable))
+          .first;
+      final Finder questTitle = find.text(quest.title);
+      await tester.scrollUntilVisible(
+        questTitle,
+        260,
+        scrollable: discoveryScrollable,
+      );
+      final Finder questCard = find.ancestor(
+        of: questTitle,
+        matching: find.byType(QuestCard),
+      );
+      final Finder deleteIcon = find.descendant(
+        of: questCard,
+        matching: find.byIcon(Icons.delete_outline_rounded),
+      );
+      await tester.ensureVisible(deleteIcon);
+      await tester.pumpAndSettle();
+      await tester.tap(deleteIcon);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.quests.any((Quest current) => current.id == quest.id),
+        isTrue,
+      );
+      expect(
+        find.text(
+          'Could not delete "${quest.title}": Simulated storage failure.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Deleted "${quest.title}".'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Chronicle deletion shows persistence failure and restores the entry',
+    (WidgetTester tester) async {
+      final (GameStateRepository repo, _FailingStorageService storage) =
+          await createTestRepositoryWithStorage();
+      addTearDown(repo.dispose);
+      final entry = await repo.createChronicleEntry(
+        title: 'Delete Failure Entry',
+        notes: 'An entry used to verify deletion rollback.',
+        attachLastGps: false,
+      );
+      storage.failNextSave = true;
+
+      await tester.pumpWidget(wrapSheet(ChronicleSheet(repository: repo)));
+      final Finder deleteButton = find.byTooltip('Delete Entry').first;
+      await tester.ensureVisible(deleteButton);
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.chronicleEntries.any((current) => current.id == entry.id),
+        isTrue,
+      );
+      expect(
+        find.text(
+          'Could not remove "${entry.title}" from Chronicle: Simulated storage failure.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Removed "${entry.title}" from Chronicle.'),
+        findsNothing,
+      );
     },
   );
 }

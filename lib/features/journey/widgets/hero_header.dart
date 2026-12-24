@@ -180,8 +180,7 @@ class HeroHeader extends StatelessWidget {
                 XpProgressBar(
                   currentXp: profile.currentXp,
                   requiredXp: profile.requiredXp,
-                  footerNote:
-                      '${profile.xpPercentage}% to Level ${profile.level + 1} ${profile.nextClassTitle}',
+                  footerNote: profile.progressionFooterLabel,
                 ),
               ],
             ),

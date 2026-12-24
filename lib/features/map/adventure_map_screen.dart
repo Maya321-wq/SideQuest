@@ -117,14 +117,19 @@ class AdventureMapScreen extends StatelessWidget {
                       children: <Widget>[
                         _MapTopAppBar(
                           chapterSubtitle: player.currentChapter,
+                          notificationCount: repository.notifications.length,
                           onJumpToJourney: () => repository.setSelectedTab(3),
                           onNotificationsTap: () {
+                            final int count = repository.notifications.length;
+                            final String message = count == 0
+                                ? 'No new realm alerts right now.'
+                                : '${repository.notifications.first.title} ($count active alert${count == 1 ? '' : 's'})';
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 backgroundColor: AppColors.elevatedSurface,
                                 behavior: SnackBarBehavior.floating,
                                 content: Text(
-                                  'Stage 21 Boss Portal is active in the Whispering Grove!',
+                                  message,
                                   style: AppTypography.label,
                                 ),
                               ),
@@ -209,13 +214,17 @@ class AdventureMapScreen extends StatelessWidget {
 class _MapTopAppBar extends StatelessWidget {
   const _MapTopAppBar({
     required this.chapterSubtitle,
+    required this.notificationCount,
     required this.onJumpToJourney,
     required this.onNotificationsTap,
   });
 
   final String chapterSubtitle;
+  final int notificationCount;
   final VoidCallback onJumpToJourney;
   final VoidCallback onNotificationsTap;
+
+  bool get hasNotifications => notificationCount > 0;
 
   @override
   Widget build(BuildContext context) {
@@ -274,13 +283,15 @@ class _MapTopAppBar extends StatelessWidget {
           ),
           Semantics(
             button: true,
-            label: 'Notifications',
+            label: hasNotifications
+                ? 'Notifications ($notificationCount unread)'
+                : 'Notifications (no new alerts)',
             child: InkWell(
               onTap: onNotificationsTap,
               borderRadius: AppDecorations.borderRadiusMd,
               child: Container(
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 decoration: AppDecorations.iconButtonDecoration(),
                 child: Stack(
                   alignment: Alignment.center,
@@ -290,22 +301,23 @@ class _MapTopAppBar extends StatelessWidget {
                       size: 20,
                       color: AppColors.onSurface,
                     ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: AppColors.amberAccent,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: AppColors.background,
-                            width: 1.5,
+                    if (hasNotifications)
+                      Positioned(
+                        top: 9,
+                        right: 9,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: AppColors.amberAccent,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.background,
+                              width: 1.5,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),

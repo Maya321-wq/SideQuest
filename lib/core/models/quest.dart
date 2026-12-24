@@ -144,13 +144,22 @@ class Quest {
   int get equippedArtifactsCount =>
       requiredArtifacts.where((RequiredArtifact a) => a.isEquipped).length;
 
+  /// Required artifacts that are still stowed and must be equipped before claiming.
+  List<RequiredArtifact> get missingArtifacts =>
+      requiredArtifacts.where((RequiredArtifact a) => !a.isEquipped).toList();
+
+  /// Whether every required artifact listed on this quest is currently equipped.
+  bool get allRequiredArtifactsEquipped =>
+      requiredArtifacts.every((RequiredArtifact a) => a.isEquipped);
+
   bool get allObjectivesCompleted =>
       objectives.isNotEmpty &&
       completedObjectivesCount == objectives.length;
 
-  /// A quest is eligible to award XP when all objectives are completed and
-  /// its reward has not already been claimed.
-  bool get isEligibleForCompletion => allObjectivesCompleted && !isCompleted;
+  /// A quest is eligible to award XP when all objectives are completed,
+  /// all required artifacts are equipped, and its reward has not already been claimed.
+  bool get isEligibleForCompletion =>
+      allObjectivesCompleted && allRequiredArtifactsEquipped && !isCompleted;
 
   Quest copyWith({
     String? id,

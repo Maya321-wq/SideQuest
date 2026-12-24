@@ -5,7 +5,7 @@ import '../config/api_config.dart';
 import '../models/realm_weather.dart';
 
 /// Typed exception surfaced when [RealmWeatherApiService] encounters a network,
-/// timeout, HTTP status, or JSON parsing failure.
+/// validation, timeout, HTTP status, or JSON parsing failure.
 class WeatherApiException implements Exception {
   const WeatherApiException(this.message, {this.statusCode});
 
@@ -19,28 +19,58 @@ class WeatherApiException implements Exception {
 }
 
 /// Network service fetching real-time weather conditions from Open-Meteo and
-/// converting them into SideQuest [RealmWeather] atmospheric telemetry.
+/// converting them into SideQuest [RealmWeather] atmospheric telemetry with
+/// coordinate validation and TTL response caching.
 class RealmWeatherApiService {
   RealmWeatherApiService({
     http.Client? client,
     Duration? timeout,
+    Duration? cacheTtl,
+    DateTime Function()? now,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
-        _timeout = timeout ?? ApiConfig.requestTimeout;
+        _timeout = timeout ?? ApiConfig.requestTimeout,
+        _cacheTtl = cacheTtl ?? ApiConfig.weatherCacheTtl,
+        _now = now ?? DateTime.now;
 
   final http.Client _client;
   final bool _ownsClient;
   final Duration _timeout;
+  final Duration _cacheTtl;
+  final DateTime Function() _now;
+
+  final Map<String, RealmWeather> _cache = <String, RealmWeather>{};
+
+  String _cacheKey(double latitude, double longitude) =>
+      '${latitude.toStringAsFixed(2)}_${longitude.toStringAsFixed(2)}';
 
   /// Requests live weather for [latitude] and [longitude].
   ///
-  /// Throws [WeatherApiException] on offline failures, HTTP error codes, empty
-  /// responses, invalid JSON payloads, or timeouts.
+  /// Returns a cached [RealmWeather] reading when within [_cacheTtl] unless
+  /// [forceRefresh] is `true`. Throws [WeatherApiException] on invalid
+  /// coordinates, offline failures, HTTP error codes, empty responses, invalid
+  /// JSON payloads, or timeouts.
   Future<RealmWeather> fetchCurrentWeather({
     double latitude = ApiConfig.defaultLatitude,
     double longitude = ApiConfig.defaultLongitude,
     String regionLabel = ApiConfig.defaultRegionLabel,
+    bool isUsingDefaultLocation = false,
+    bool forceRefresh = false,
   }) async {
+    if (!ApiConfig.areValidCoordinates(latitude, longitude)) {
+      throw const WeatherApiException(
+        'Cannot request weather with invalid geographic coordinates.',
+      );
+    }
+
+    final String key = _cacheKey(latitude, longitude);
+    if (!forceRefresh) {
+      final RealmWeather? cached = _cache[key];
+      if (cached != null && cached.isFresh(_cacheTtl, now: _now())) {
+        return cached;
+      }
+    }
+
     final Uri uri = ApiConfig.buildWeatherUri(
       latitude: latitude,
       longitude: longitude,
@@ -84,15 +114,25 @@ class RealmWeatherApiService {
       if (decoded is! Map<String, dynamic>) {
         throw const FormatException('Unexpected non-object weather JSON.');
       }
-      return RealmWeather.fromOpenMeteoJson(
+      final RealmWeather weather = RealmWeather.fromOpenMeteoJson(
         decoded,
         regionLabel: regionLabel,
+        requestedLatitude: latitude,
+        requestedLongitude: longitude,
+        isUsingDefaultLocation: isUsingDefaultLocation,
+        fetchedAt: _now(),
       );
+      _cache[key] = weather;
+      return weather;
     } on FormatException catch (error) {
       throw WeatherApiException(
         'Received invalid weather data: ${error.message}',
       );
     }
+  }
+
+  void clearCache() {
+    _cache.clear();
   }
 
   void dispose() {
